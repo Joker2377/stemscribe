@@ -9,6 +9,7 @@ import json
 import mimetypes
 import os
 import queue
+import shutil
 import signal
 import subprocess
 import sys
@@ -51,6 +52,8 @@ def worker() -> None:
             del jobs[sid]  # finished (or cancelled) songs are described by their files alone
         else:
             job["status"] = "failed"
+        if job.get("remove"):
+            delete_song_files(sid)  # removed while running: its files could only go once run.py let go of them
 
 
 def kill_tree(proc: subprocess.Popen) -> None:
@@ -77,10 +80,75 @@ def cancel_job(sid: str) -> str:
     return "killed"
 
 
+def song_input(sid: str) -> Path | None:
+    """Input audio path recorded in work/<id>/manifest.json, or None when there is no such song."""
+    manifest = run.WORK / sid / "manifest.json"
+    if not is_song_id(sid) or not manifest.exists():
+        return None
+    return Path(json.loads(manifest.read_text())["input"]["path"])
+
+
+def is_song_id(sid: str) -> bool:
+    """Whether sid names one folder directly under work/ (no separators or '..' from the client)."""
+    return bool(sid) and sid not in (".", "..", "uploads") and Path(sid).name == sid and "\\" not in sid
+
+
+def delete_song_files(sid: str) -> None:
+    """Delete work/<id>/ and, if it was uploaded through the UI, its copy in work/uploads/ (other inputs are the user's)."""
+    src = song_input(sid)
+    if src is not None and src.is_relative_to(UPLOADS.resolve()):
+        src.unlink(missing_ok=True)
+    shutil.rmtree(run.WORK / sid, ignore_errors=True)
+    jobs.pop(sid, None)
+
+
+def remove_song(sid: str) -> str:
+    """Take a song off the list in any state: stop it if queued / running, then delete its files.
+    Returns removed, removing (files go once the killed process exits) or not_found."""
+    if song_input(sid) is None:
+        return "not_found"
+    job = jobs.get(sid)
+    if job is not None and job["status"] == "running":
+        job["remove"] = True  # the worker deletes the files after run.py exits
+        cancel_job(sid)
+        return "removing"
+    delete_song_files(sid)  # a queued job is dropped here too, and the worker skips its queue entry
+    return "removed"
+
+
+def retry_song(sid: str) -> str:
+    """Queue a failed / unfinished song again; run.py skips the stages whose outputs already exist.
+    Returns queued, busy (already queued or running), done (nothing to redo) or not_found."""
+    src = song_input(sid)
+    if src is None or not src.is_file():
+        return "not_found"
+    status = song_status(sid)
+    if status in ("queued", "running"):
+        return "busy"
+    if status == "done":
+        return "done"
+    queue_song(sid, src)
+    return "queued"
+
+
+def queue_song(sid: str, path: Path) -> None:
+    """Put a song at the end of the queue (a stale failed entry is dropped first, so order = queue order)."""
+    jobs.pop(sid, None)
+    jobs[sid] = {"status": "queued", "stage": "", "log": []}
+    job_queue.put((sid, path))
+
+
 def queue_position(sid: str) -> int | None:
     """1-based place among waiting songs (the running one not counted); None if not waiting."""
     waiting = [k for k, j in jobs.items() if j["status"] == "queued"]
     return waiting.index(sid) + 1 if sid in waiting else None
+
+
+def song_status(sid: str) -> str:
+    """queued / running / failed while the server tracks the song, else done (song.mid exists) or incomplete."""
+    if job := jobs.get(sid):
+        return job["status"]
+    return "done" if (run.WORK / sid / "02_midi" / run.final_variant(SEP) / "song.mid").exists() else "incomplete"
 
 
 def song_info(work: Path) -> dict:
@@ -92,18 +160,42 @@ def song_info(work: Path) -> dict:
     midi_dir = work / "02_midi" / run.final_variant(SEP)
     job = jobs.get(sid)
     finished = (midi_dir / "song.mid").exists()
+    tracks = sorted(p.stem for p in midi_dir.glob("*.json")) if finished else []
     return {
         "id": sid,
         "name": f"{src.parent.name}/{src.name}" if src.stem == "mix" else src.name,
-        "status": job["status"] if job else ("done" if finished else "incomplete"),
+        "status": song_status(sid),
         "stage": job["stage"] if job else "",
         "position": queue_position(sid),
         "log": job["log"] if job else [],
         "stages": [s[0] for s in run.stages(src, work, SEP)],
         "done": done,
         "variant": run.final_variant(SEP),
-        "tracks": sorted(p.stem for p in midi_dir.glob("*.json")) if finished else [],
+        "tracks": tracks,
+        "stems": track_stems(work, tracks),
     }
+
+
+def stem_name(track: str) -> str:
+    """Separated stem a MIDI track was transcribed from (guitar_1 / guitar_2 both come from the one guitar stem)."""
+    return "guitar" if track.startswith("guitar") else track
+
+
+def track_stems(work: Path, tracks: list[str]) -> dict[str, str]:
+    """track -> stem wav path relative to work/<id>/, for tracks whose stem exists."""
+    rels = {t: f"01_stems/{SEP}_dry/{stem_name(t)}.wav" for t in tracks}
+    return {t: rel for t, rel in rels.items() if (work / rel).is_file()}
+
+
+def web_audio(wav: Path) -> Path:
+    """Opus copy of a wav next to it (a 90 MB float wav is ~4 MB), encoded on first request and cached."""
+    out = wav.with_suffix(".web.ogg")
+    if not out.exists() or out.stat().st_mtime < wav.stat().st_mtime:
+        tmp = out.with_suffix(f".{threading.get_ident()}.tmp")  # per-thread name: concurrent requests don't clash
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(wav), "-c:a", "libopus", "-b:a", "128k", "-f", "ogg", str(tmp)],
+                       check=True)
+        os.replace(tmp, out)
+    return out
 
 
 def is_eval_song(work: Path) -> bool:
@@ -126,11 +218,9 @@ def enqueue_upload(name: str, data: bytes) -> str:
     path.write_bytes(data)
     sid = run.song_id(path)
     if jobs.get(sid, {}).get("status") not in ("queued", "running"):
-        jobs.pop(sid, None)  # a failed song re-queues at the end
-        jobs[sid] = {"status": "queued", "stage": "", "log": []}
         (run.WORK / sid).mkdir(parents=True, exist_ok=True)
         run.update_manifest(run.WORK / sid, "input", {"path": str(path.resolve()), "song_id": sid})
-        job_queue.put((sid, path))
+        queue_song(sid, path)
     return sid
 
 
@@ -141,7 +231,9 @@ def safe_path(base: Path, rel: str) -> Path | None:
 
 
 class Handler(BaseHTTPRequestHandler):
-    """Routes: / and /web/* static, /api/songs, PUT /api/upload?name=, DELETE /api/jobs/<id>, /files/<id>/<path>."""
+    """Routes: / and /web/* static, /api/songs, PUT /api/upload?name=, DELETE /api/jobs/<id> (cancel),
+    PUT /api/songs/<id>/retry, DELETE /api/songs/<id> (remove + delete files), /files/<id>/<path>,
+    /audio/<id>/<path>.wav (same file as compressed Opus)."""
 
     def do_GET(self) -> None:
         """Serve the UI, the song list, or a file from work/."""
@@ -154,12 +246,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(list_songs())
         elif path.startswith("/files/"):
             self.send_file(safe_path(run.WORK, path[7:]))
+        elif path.startswith("/audio/") and path.endswith(".wav"):
+            wav = safe_path(run.WORK, path[7:])
+            self.send_file(wav and web_audio(wav))
         else:
             self.send_error(404)
 
     def do_PUT(self) -> None:
-        """Accept a raw file body as an upload (no multipart parsing needed)."""
+        """Accept a raw file body as an upload (no multipart parsing needed), or re-queue a failed song."""
         url = urlparse(self.path)
+        if url.path.startswith("/api/songs/") and url.path.endswith("/retry"):
+            return self.send_json({"result": retry_song(unquote(url.path[len("/api/songs/"):-len("/retry")]))})
         name = parse_qs(url.query).get("name", [""])[0]
         if url.path != "/api/upload" or not name:
             return self.send_error(400)
@@ -167,11 +264,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({"id": enqueue_upload(name, data)})
 
     def do_DELETE(self) -> None:
-        """Cancel a queued or running song (DELETE, not POST: a cross-site page can't send it without CORS)."""
+        """Cancel a queued or running song, or remove a song entirely
+        (DELETE, not POST: a cross-site page can't send it without CORS)."""
         path = urlparse(self.path).path
-        if not path.startswith("/api/jobs/"):
-            return self.send_error(404)
-        self.send_json({"result": cancel_job(path[len("/api/jobs/"):])})
+        if path.startswith("/api/jobs/"):
+            return self.send_json({"result": cancel_job(path[len("/api/jobs/"):])})
+        if path.startswith("/api/songs/"):
+            return self.send_json({"result": remove_song(unquote(path[len("/api/songs/"):]))})
+        self.send_error(404)
 
     def send_json(self, obj) -> None:
         """Write obj as a JSON response."""

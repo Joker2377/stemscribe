@@ -1,7 +1,7 @@
 """MCP server: let an agent (e.g. Claude Code) drive the pipeline queue and read the transcribed notes as text.
 
 Runs in the tools venv (needs `mcp`).  Registered in .mcp.json; stdio transport.
-Queue tools (transcribe, list_songs, song_status, cancel) go through server.py's HTTP API, so the agent and the
+Queue tools (transcribe, list_songs, song_status, cancel, retry, remove_song) go through server.py's HTTP API, so the agent and the
 web UI share one queue; server.py is started in the background if it isn't running.  summary / get_notes read the per-track JSON next to song.mid.
 """
 import json
@@ -74,6 +74,8 @@ def compact_status(info: dict) -> dict:
         out["queue_position"] = info["position"]
     if info["status"] == "failed":
         out["log_tail"] = info["log"][-5:]
+    if info["status"] in ("failed", "incomplete"):
+        out["hint"] = "call retry to resume from the failed stage"
     return out
 
 
@@ -176,6 +178,21 @@ def song_status(song_id: str) -> dict:
 def cancel(song_id: str) -> dict:
     """Remove a waiting song from the queue, or kill it if it is running (finished stages stay cached)."""
     return api("DELETE", f"/api/jobs/{quote(song_id)}")
+
+
+@mcp.tool()
+def retry(song_id: str) -> dict:
+    """Queue a failed or incomplete song again; stages that already finished are skipped, so it resumes where it broke.
+    result: queued / busy (already queued or running) / done (nothing to redo) / not_found."""
+    return api("PUT", f"/api/songs/{quote(song_id)}/retry")
+
+
+@mcp.tool()
+def remove_song(song_id: str) -> dict:
+    """Take a song off the list in any state and DELETE its results (work folder, plus the uploaded copy of the audio;
+    an input file outside work/uploads/ is kept). Stops it first if queued or running. Not undoable: only call when the
+    user asked to remove the song. result: removed / removing (files go once the killed run exits) / not_found."""
+    return api("DELETE", f"/api/songs/{quote(song_id)}")
 
 
 @mcp.tool()

@@ -1,4 +1,4 @@
-// Transport: schedules MIDI notes and the original audio on one AudioContext clock,
+// Transport: schedules MIDI notes, the separated stems and the original audio on one AudioContext clock,
 // so what you hear and the playhead in the roll come from the same time source.
 import { playNote } from "./synth.js";
 
@@ -9,13 +9,15 @@ const LOOKAHEAD_S = 1.5;
 const TICK_MS = 25;        // scheduler interval
 
 export class Player {
-  // tracks: [{notes (sorted by start), kind, volume, mute, solo}]; audio: decoded original song or null.
-  constructor(ctx, tracks, audio) {
+  // tracks: [{notes (sorted by start), kind, volume, stem, stemVolume, mute, solo}]: one group = MIDI + its stem.
+  constructor(ctx, tracks) {
     this.ctx = ctx;
     this.tracks = tracks;
-    this.audio = audio;
+    this.audio = null;    // decoded original song
+    this.stems = {};      // stem name -> decoded audio, shared by every track with that t.stem
+    this.master = false;  // whether the original song plays (the stems already add up to it)
     this.volume = 1;      // overall volume
-    this.balance = 0.5;   // 0 = only the original song, 1 = only MIDI
+    this.masterVolume = 1;  // original song level, set together with the stems by the overall balance
     this.offset = 0;       // song time when playback (re)started
     this.started = 0;      // ctx time at that moment
     this.playing = false;
@@ -38,14 +40,18 @@ export class Player {
     this.playing = true;
     this.makeBus();
     for (const t of this.tracks) t.next = firstAtOrAfter(t.notes, at);
-    if (this.audio) {
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.audio;
-      src.connect(this.audioGain);
-      src.start(this.started, at);
-    }
+    if (this.audio) this.startAudio(this.audio, this.masterGain, at);
+    for (const [name, buf] of Object.entries(this.stems)) this.startAudio(buf, this.stemGains[name], at);
     this.schedule();
     this.timer = setInterval(() => this.schedule(), TICK_MS);
+  }
+
+  // Play a decoded buffer into `out` from song time `at`, in sync with the notes.
+  startAudio(buffer, out, at) {
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(out);
+    src.start(this.started, at);
   }
 
   // Pause, remembering the position.
@@ -66,13 +72,16 @@ export class Player {
   makeBus() {
     this.bus = this.ctx.createGain();
     this.bus.connect(this.ctx.destination);
-    this.audioGain = this.ctx.createGain();
-    this.audioGain.connect(this.bus);
-    this.midiGain = this.ctx.createGain();
-    this.midiGain.connect(this.bus);
+    this.masterGain = this.ctx.createGain();
+    this.masterGain.connect(this.bus);
+    this.stemGains = {};
+    for (const name in this.stems) {
+      this.stemGains[name] = this.ctx.createGain();
+      this.stemGains[name].connect(this.bus);
+    }
     for (const t of this.tracks) {
       t.gain = this.ctx.createGain();
-      t.gain.connect(this.midiGain);
+      t.gain.connect(this.bus);
     }
     this.applyMix();
   }
@@ -84,14 +93,14 @@ export class Player {
     this.bus = null;
   }
 
-  // Push volume / balance / mute / solo settings into the live gains.
+  // Push volume / per-track levels / master switch / mute / solo into the live gains (only the overall volume
+  // multiplies; the balance slider writes the per-track levels instead, see balanceLevels).
   applyMix() {
     if (!this.bus) return;
     const anySolo = this.tracks.some((t) => t.solo);
     for (const t of this.tracks) t.gain.gain.value = audible(t, anySolo) ? t.volume : 0;
-    // balance: both at full in the middle, the other side fades out towards either end
-    this.audioGain.gain.value = Math.min(1, 2 * (1 - this.balance));
-    this.midiGain.gain.value = Math.min(1, 2 * this.balance);
+    for (const name in this.stemGains) this.stemGains[name].gain.value = stemLevel(this.tracks, name, anySolo);
+    this.masterGain.gain.value = this.master ? this.masterVolume : 0;
     this.bus.gain.value = this.volume;
   }
 
@@ -110,6 +119,17 @@ export class Player {
 // Whether a track should sound given the solo state.
 export function audible(t, anySolo) {
   return anySolo ? t.solo : !t.mute;
+}
+
+// Audio-vs-MIDI balance (0 = only audio, 1 = only MIDI) as levels: both full in the middle, the other side fades
+// out towards either end.
+export function balanceLevels(balance) {
+  return { midi: Math.min(1, 2 * balance), audio: Math.min(1, 2 * (1 - balance)) };
+}
+
+// Volume of a shared stem: the loudest audible track using it (soloing guitar_1 still plays the whole guitar stem).
+export function stemLevel(tracks, name, anySolo) {
+  return Math.max(0, ...tracks.filter((t) => t.stem === name && audible(t, anySolo)).map((t) => t.stemVolume));
 }
 
 // Index of the first note starting at or after `time` (binary search).

@@ -1,7 +1,7 @@
-// Page logic: song list + upload, progress view, result view (roll + MIDI playback).
+// Page logic: song list + upload, progress view, result view (roll + MIDI / stem / original playback).
 import { family } from "./synth.js";
-import { Player, audible } from "./player.js";
-import { Roll } from "./roll.js";
+import { Player, audible, balanceLevels } from "./player.js";
+import { LANE_H, RULER_H, Roll } from "./roll.js";
 
 const ORDER = ["lead_vocals", "backing_vocals", "guitar_1", "guitar_2", "piano", "bass", "drums", "other"];
 const COLORS = ["#ff7a7a", "#ffb37a", "#ffe07a", "#b5f07a", "#7af0c8", "#7ac8ff", "#a88cff", "#ff8ce0"];
@@ -27,11 +27,16 @@ async function poll() {
   for (const s of songs) {
     const li = document.createElement("li");
     li.className = s.id === selected ? "sel" : "";
+    const actions = document.createElement("span");
+    actions.className = "acts";
+    if (canRetry(s)) actions.append(iconButton("↻", "重試（從失敗的階段繼續）", () => retrySong(s)));
+    actions.append(iconButton("✕", "從清單移除（刪除這首歌的處理結果）", () => removeSong(s)));
     li.innerHTML = `<span class="st">${STATUS[s.status]}</span>`;
-    li.append(s.name);
+    li.append(actions, s.name);
     li.onclick = () => select(s.id);
     $("songs").append(li);
   }
+  if (selected && !songs.some((x) => x.id === selected)) clearSelection();  // removed (here or by another client)
   const s = songs.find((x) => x.id === selected);
   if (s && s.status !== "done") showProgress(s);
   if (s && s.status === "done" && shown !== s.id) showResult(s);
@@ -54,9 +59,39 @@ function showProgress(s) {
     const mark = s.done.includes(st) ? "✔" : st === s.stage && s.status === "running" ? "⏳" : "·";
     return `<li>${mark} ${st}</li>`;
   }).join("");
-  $("progress").innerHTML = `<b>${STATUS[s.status]}</b><ul>${items}</ul>`
-    + (s.log.length ? `<pre>${s.log.join("\n").replace(/</g, "&lt;")}</pre>` : "");
+  $("progress").innerHTML = `<b>${STATUS[s.status]}</b> `;
+  if (canRetry(s)) $("progress").append(button("↻ 重試", () => retrySong(s)));
+  $("progress").insertAdjacentHTML("beforeend", `<ul>${items}</ul>`
+    + (s.log.length ? `<pre>${s.log.join("\n").replace(/</g, "&lt;")}</pre>` : ""));
   $("progress").hidden = false;
+}
+
+// A song can be queued again when its last run failed or stopped part-way (e.g. the server restarted).
+function canRetry(s) {
+  return s.status === "failed" || s.status === "incomplete";
+}
+
+// Re-queue a failed song; finished stages are skipped by run.py, so it resumes where it broke.
+async function retrySong(s) {
+  await fetch(`/api/songs/${encodeURIComponent(s.id)}/retry`, { method: "PUT" });
+  await poll();
+}
+
+// Remove a song in any state (stops it if queued / running) and delete its results, after confirming.
+async function removeSong(s) {
+  const running = s.status === "running" || s.status === "queued";
+  if (!confirm(`移除「${s.name}」並刪除它的處理結果？${running ? "\n（會先停止處理）" : ""}`)) return;
+  await fetch(`/api/songs/${encodeURIComponent(s.id)}`, { method: "DELETE" });
+  if (s.id === selected) clearSelection();
+  await poll();
+}
+
+// Back to the empty "pick a song" state.
+function clearSelection() {
+  selected = null;
+  closeResult();
+  $("progress").hidden = true;
+  $("title").textContent = "選一首歌";
 }
 
 // Tear down the playing result view.
@@ -87,8 +122,9 @@ async function loadTracks(s) {
       .filter((n) => n.end - n.start > 1e-3)  // same as merge.drop_zero_length
       .sort((a, b) => a.start - b.start);
     const instrument = mainInstrument(notes);
+    const stem = s.stems[name]?.split("/").pop().replace(".wav", "");  // guitar_1 and guitar_2 share "guitar"
     return { name, notes, instrument, kind: family(instrument), color: COLORS[i % COLORS.length],
-             volume: 1, mute: false, solo: false };
+             volume: 1, stem, stemVolume: 1, mute: false, solo: false };
   }));
   return tracks.filter((t) => t.notes.length);
 }
@@ -99,7 +135,7 @@ function rank(name) {
   return i < 0 ? ORDER.length : i;
 }
 
-// Build the result view: lanes, transport, and the original audio (decoded in the background).
+// Build the result view: lanes, transport, and the stems + original audio (decoded in the background).
 async function showResult(s) {
   closeResult();
   shown = s.id;
@@ -108,9 +144,10 @@ async function showResult(s) {
   const tracks = await loadTracks(s);
   if (shown !== s.id) return;
   const ctx = new AudioContext();
-  const player = new Player(ctx, tracks, null);
+  const player = new Player(ctx, tracks);
+  player.master = $("master").classList.contains("on");
   player.volume = Number($("volume").value);
-  player.balance = Number($("balance").value);
+  setLevels(tracks, player, Number($("balance").value));
   const roll = new Roll($("lanes"), tracks, analysis.beats, analysis.downbeats, analysis.duration_s,
                         (t) => player.seek(t));
   current = { id: s.id, player, roll, tracks, duration: analysis.duration_s };
@@ -123,32 +160,71 @@ async function showResult(s) {
   loadAudio(s, ctx, player);
 }
 
-// Decode 00_prep/master.wav (the file the notes were timed against) and hand it to the player.
+// Decode 00_prep/master.wav (the file the notes were timed against) and every group's stem, as compressed
+// Opus from /audio/, then hand them all to the player at once.
 async function loadAudio(s, ctx, player) {
-  $("audio").textContent = "原曲（載入中）";
-  const buf = await (await fetch(`/files/${s.id}/00_prep/master.wav`)).arrayBuffer();
-  const audio = await ctx.decodeAudioData(buf);
+  $("audio").textContent = "音訊（載入中）";
+  const decode = async (rel) => ctx.decodeAudioData(await (await fetch(`/audio/${s.id}/${rel}`)).arrayBuffer());
+  const stems = Object.fromEntries(player.tracks.filter((t) => t.stem).map((t) => [t.stem, s.stems[t.name]]));
+  const [audio, ...bufs] = await Promise.all([decode("00_prep/master.wav"), ...Object.values(stems).map(decode)]);
   if (current?.player !== player) return;
   player.audio = audio;
+  player.stems = Object.fromEntries(Object.keys(stems).map((name, i) => [name, bufs[i]]));
   if (player.playing) player.play(player.time());  // pick up the audio mid-playback
-  $("audio").textContent = "原曲";
+  $("audio").textContent = "音訊";
 }
 
-// Track header column: name, instrument, mute / solo, volume.
+// Track header column: name, instrument, group mute / solo, MIDI volume, stem volume.
 function renderHeads(tracks, player) {
   const heads = $("heads");
-  heads.innerHTML = `<div style="height:24px"></div>`;
+  heads.innerHTML = `<div style="height:${RULER_H}px"></div>`;
   for (const t of tracks) {
     const div = document.createElement("div");
     div.className = "head";
+    div.style.height = LANE_H + "px";  // header rows line up with the lanes on the canvas
     div.innerHTML = `<div class="name" style="color:${t.color}">${t.name}</div>`
       + `<div class="inst">${t.instrument} · ${t.notes.length} 音</div>`;
     const mute = button("M", () => { t.mute = !t.mute; mute.className = t.mute ? "on" : ""; updateMix(); });
     const solo = button("S", () => { t.solo = !t.solo; solo.className = t.solo ? "on" : ""; updateMix(); });
-    const vol = slider(0, 1.5, t.volume, (v) => { t.volume = v; player.applyMix(); });
-    div.append(mute, " ", solo, " ", vol);
+    const vol = t.volumeSlider = slider(0, 1.5, t.volume, (v) => { t.volume = v; player.applyMix(); });
+    div.append(row(mute, solo), row(label("MIDI"), vol));
+    if (t.stem) {
+      const stemVol = t.stemSlider = slider(0, 1.5, t.stemVolume, (v) => { t.stemVolume = v; player.applyMix(); });
+      stemVol.title = `${t.stem}.wav`;
+      div.append(row(label("音軌"), stemVol));
+    }
     heads.append(div);
   }
+}
+
+// Overall balance overwrites every track's MIDI / stem level (and the original song's), moving their sliders too;
+// after that each track's sliders are the only thing setting its level.
+function setLevels(tracks, player, balance) {
+  const { midi, audio } = balanceLevels(balance);
+  for (const t of tracks) {
+    t.volume = midi;
+    t.stemVolume = audio;
+    if (t.volumeSlider) t.volumeSlider.value = midi;
+    if (t.stemSlider) t.stemSlider.value = audio;
+  }
+  player.masterVolume = audio;
+  player.applyMix();
+}
+
+// One fixed-height line of header controls.
+function row(...children) {
+  const d = document.createElement("div");
+  d.className = "row";
+  d.append(...children);
+  return d;
+}
+
+// Fixed-width caption in front of a slider, so the sliders line up.
+function label(text) {
+  const s = document.createElement("span");
+  s.className = "lbl";
+  s.textContent = text;
+  return s;
 }
 
 // Small button with a click handler.
@@ -156,6 +232,14 @@ function button(label, onclick) {
   const b = document.createElement("button");
   b.textContent = label;
   b.onclick = onclick;
+  return b;
+}
+
+// Small list-row button that does its action without also selecting the row.
+function iconButton(text, title, onclick) {
+  const b = button(text, (e) => { e.stopPropagation(); onclick(); });
+  b.className = "icon";
+  b.title = title;
   return b;
 }
 
@@ -210,13 +294,20 @@ async function upload(file) {
 }
 
 $("play").onclick = togglePlay;
-// Overall volume and original-vs-MIDI balance (kept across songs; applied to the current player).
-for (const [id, key, initial] of [["volume", "volume", 1], ["balance", "balance", 0.5]]) {
-  const s = $(id);
-  const set = (v) => { s.value = v; if (current) { current.player[key] = v; current.player.applyMix(); } };
-  s.oninput = () => set(Number(s.value));
-  s.ondblclick = () => set(initial);
-}
+// Overall volume (multiplies everything) and audio-vs-MIDI balance (overwrites the per-track levels); both kept
+// across songs.
+const volume = $("volume"), balance = $("balance");
+const setVolume = (v) => { volume.value = v; if (current) { current.player.volume = v; current.player.applyMix(); } };
+const setBalance = (v) => { balance.value = v; if (current) setLevels(current.tracks, current.player, v); };
+volume.oninput = () => setVolume(Number(volume.value));
+volume.ondblclick = () => setVolume(1);
+balance.oninput = () => setBalance(Number(balance.value));
+balance.ondblclick = () => setBalance(0.5);
+// Original song on / off (kept across songs); off by default since the stems already add up to it.
+$("master").onclick = () => {
+  const on = $("master").classList.toggle("on");
+  if (current) { current.player.master = on; current.player.applyMix(); }
+};
 $("upload").onchange = (e) => e.target.files[0] && upload(e.target.files[0]);
 document.addEventListener("keydown", (e) => {
   if (e.code === "Space" && e.target.tagName !== "INPUT") { e.preventDefault(); e.target.blur(); togglePlay(); }

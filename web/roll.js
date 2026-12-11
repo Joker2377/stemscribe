@@ -2,7 +2,7 @@
 import { firstAtOrAfter } from "./player.js";
 
 export const RULER_H = 24;
-export const LANE_H = 96;
+export const LANE_H = 128;  // fits the track header: name, instrument, M/S, two volume rows
 export const TIME_H = 20;  // mm:ss scale under the lanes
 const TIME_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300];  // seconds between time labels
 

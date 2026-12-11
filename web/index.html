@@ -10,6 +10,9 @@
   aside li:hover, aside li.sel { background: #23262d; }
   aside ul { padding: 0; }
   .st { float: right; font-size: 11px; color: #8a90a0; }
+  .acts { float: right; display: none; margin-left: 4px; }
+  aside li:hover .acts, aside li.sel .acts { display: inline; }
+  button.icon { padding: 0 5px; font-size: 11px; margin-left: 2px; }
   main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   header { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #2c3038; }
   header h2 { margin: 0; font-size: 15px; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -19,10 +22,13 @@
   #view { flex: 1; overflow-y: auto; }
   #roll { display: flex; }
   #heads { width: 190px; flex: none; }
-  #heads .head { height: 96px; box-sizing: border-box; border-top: 1px solid #2c3038; padding: 6px 8px; }
-  #heads .name { font-weight: bold; margin-bottom: 2px; }
-  #heads .inst { color: #8a90a0; font-size: 11px; margin-bottom: 6px; }
-  #heads input[type=range] { width: 90px; vertical-align: middle; }
+  #heads .head { box-sizing: border-box; border-top: 1px solid #2c3038; padding: 6px 8px; overflow: hidden; }
+  #heads .name, #heads .inst { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 16px; }
+  #heads .name { font-weight: bold; }
+  #heads .inst { color: #8a90a0; font-size: 11px; margin-bottom: 4px; }
+  #heads .row { display: flex; align-items: center; gap: 6px; height: 26px; }
+  #heads .lbl { width: 32px; flex: none; color: #8a90a0; font-size: 11px; }
+  #heads input[type=range] { flex: 1; min-width: 0; margin: 0; }
   #lanes { flex: 1; min-width: 0; display: block; cursor: text; }
   #progress { padding: 16px; }
   #progress li { padding: 2px 0; }
@@ -41,14 +47,15 @@
     <span id="clock">0:00.0</span>
     <button id="play" disabled>▶ 播放</button>
     <label>音量 <input id="volume" type="range" min="0" max="1.5" step="0.01" value="1"></label>
-    <label><span id="audio">原曲</span> <input id="balance" type="range" min="0" max="1" step="0.01" value="0.5"> MIDI</label>
+    <button id="master" title="播放完整原曲（各音軌加起來已等於原曲）">原曲</button>
+    <label title="一次設定所有軌的 MIDI／音軌音量；之後各軌可再個別調整"><span id="audio">音訊</span> <input id="balance" type="range" min="0" max="1" step="0.01" value="0.5"> MIDI</label>
     <a id="download" hidden>song.mid</a>
   </header>
   <div id="view">
     <div id="progress" hidden></div>
     <div id="roll" hidden><div id="heads"></div><canvas id="lanes"></canvas></div>
   </div>
-  <div class="hint" style="padding: 4px 12px">空白鍵播放／暫停 · 點捲軸跳轉 · 滾輪捲動 · Ctrl+滾輪縮放 · M 靜音 S 獨奏 · 雙擊滑桿回預設</div>
+  <div class="hint" style="padding: 4px 12px">空白鍵播放／暫停 · 點捲軸跳轉 · 滾輪捲動 · Ctrl+滾輪縮放 · M 靜音 S 獨奏（MIDI 與音軌一起）· 雙擊滑桿回預設</div>
 </main>
 <script type="module" src="/web/app.js"></script>
 </body>

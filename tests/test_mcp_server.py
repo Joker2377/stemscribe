@@ -1,3 +1,4 @@
+import mcp_server
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_server import bpm_from_beats, check_song_id, compact_status, filter_notes, note_name, track_summary
 
@@ -55,4 +56,18 @@ def test_compact_status():
     assert compact_status(info) == {"id": "a", "name": "x.mp3", "status": "running", "progress": "2/3 stages", "stage": "transcribe"}
     queued = compact_status({**info, "status": "queued", "position": 2, "done": []})
     assert queued["queue_position"] == 2 and "stage" not in queued
-    assert compact_status({**info, "status": "failed"})["log_tail"] == ["l1"]
+    failed = compact_status({**info, "status": "failed"})
+    assert failed["log_tail"] == ["l1"] and "retry" in failed["hint"]
+    assert "hint" in compact_status({**info, "status": "incomplete"}) and "hint" not in queued
+
+
+def test_retry_and_remove_call_the_song_routes():
+    calls = []
+    old = mcp_server.api
+    mcp_server.api = lambda method, path, data=None: calls.append((method, path)) or {"result": "ok"}
+    try:
+        mcp_server.retry("abc")
+        mcp_server.remove_song("abc")
+    finally:
+        mcp_server.api = old
+    assert calls == [("PUT", "/api/songs/abc/retry"), ("DELETE", "/api/songs/abc")]
