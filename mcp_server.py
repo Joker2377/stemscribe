@@ -112,6 +112,7 @@ def start_server() -> None:
     Its output goes to work/server.log; it must never inherit our stdio, which is the MCP channel."""
     port = str(urlparse(SERVER_URL).port or 8000)
     log = run.WORK / "server.log"
+    run.WORK.mkdir(exist_ok=True)  # fresh clone: work/ is git-ignored, so it may not exist yet
     if os.name == "nt":
         # MCP clients may put us in a kill-on-close Job Object that forbids breakaway, so a plain detached Popen still
         # dies with us. A process created through WMI belongs to the WMI service, outside our job.

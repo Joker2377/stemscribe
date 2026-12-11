@@ -82,3 +82,12 @@ def test_retry_song_requeues_failed_only():
         assert server.retry_song("bad") == "queued"
         assert server.retry_song("nope") == "not_found"
     with_temp_work(check)
+
+
+def test_list_songs_without_work_folder():
+    old = server.run.WORK
+    server.run.WORK = Path(tempfile.gettempdir()) / "music_decompose_no_such_work_dir"
+    try:
+        assert server.list_songs() == []
+    finally:
+        server.run.WORK = old

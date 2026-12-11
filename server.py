@@ -205,7 +205,9 @@ def is_eval_song(work: Path) -> bool:
 
 
 def list_songs() -> list[dict]:
-    """Every user song folder under work/ (with a manifest, not an eval cache), newest first."""
+    """Every user song folder under work/ (with a manifest, not an eval cache), newest first; [] before work/ exists."""
+    if not run.WORK.is_dir():
+        return []  # fresh clone: work/ is git-ignored and only made by the first upload
     dirs = [d for d in run.WORK.iterdir() if (d / "manifest.json").exists() and not is_eval_song(d)]
     dirs.sort(key=lambda d: (d / "manifest.json").stat().st_mtime, reverse=True)
     return [song_info(d) for d in dirs]
