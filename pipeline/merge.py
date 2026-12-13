@@ -1,7 +1,9 @@
-"""Stage 3b: turn 02_midi/<variant>/<stem>.json note lists into <stem>.mid and a multitrack song.mid.
+"""Stage 3b: turn 02_midi/<variant>/<stem>.json note lists into <stem>.mid and a multitrack song.mid, plus
+song_quantised.mid with tighter timing (groove.py).
 
 Runs in envs/tools.  Usage: merge.py <work_dir> <stem_variant>
-Tempo map: one set_tempo per tracked beat, so songs with tempo changes stay aligned.
+Tempo map: one set_tempo per tracked beat and one time signature per meter change (beats.py), so songs that change
+tempo or meter stay aligned.
 Note times are mapped seconds -> ticks by piecewise-linear interpolation over the beats,
 which is exactly what a player integrates back when it reads those tempo events.
 """
@@ -13,10 +15,13 @@ from pathlib import Path
 import mido
 import numpy as np
 
+from groove import tighten
+
 TPQ = 960
 VELOCITY = 100
 DRUM_CHANNEL = 9
 DEFAULT_BPM = 120.0
+SAME_HIT_S = 0.03  # onsets of one pitch closer than this are one hit transcribed twice
 
 # MuScriptor instrument name -> GM program (0-based).
 GM_PROGRAM = {
@@ -31,31 +36,37 @@ GM_PROGRAM = {
 }
 
 
-def beats_per_bar(beats: list[float], downbeats: list[float]) -> int:
-    """Median number of beats between consecutive downbeats (4 if unknown)."""
-    if len(downbeats) < 2:
-        return 4
-    counts = np.diff(np.searchsorted(beats, downbeats))
-    counts = counts[counts > 0]
-    return int(np.median(counts)) if len(counts) else 4
+def meter_changes(beats: list[float], bars: list[dict]) -> list[tuple[int, int, int]]:
+    """(index of the beat it starts on, beats per bar, beat unit) wherever the time signature changes; 4/4 without bars."""
+    out: list[tuple[int, int, int]] = []
+    for bar in bars:
+        if not out or out[-1][1:] != (bar["beats"], bar["unit"]):
+            out.append((int(np.argmin(np.abs(np.array(beats) - bar["start"]))), bar["beats"], bar["unit"]))
+    return out or [(0, 4, 4)]
 
 
-def build_knots(beats: list[float], downbeats: list[float], bpb: int) -> tuple[np.ndarray, np.ndarray]:
-    """Return matching (seconds, ticks) knots: t=0 -> tick 0, then beat i -> (k+i)*TPQ.
+def build_knots(beats: list[float], meters: list[tuple[int, int, int]]) -> tuple[np.ndarray, np.ndarray, list[int]]:
+    """Return matching (seconds, ticks) knots, t=0 -> tick 0 and then one per beat, plus the tick of every meter change.
 
-    k (beats of pickup before the first tracked beat) is chosen near the real gap at the
-    first beat's tempo, then nudged so the first downbeat lands exactly on a bar line.
+    The pickup before the first beat is chosen near the real gap at that beat's tempo, then
+    nudged so the first bar starts exactly on a bar line. A beat lasts 4/unit quarter notes.
     """
-    beats = [b for b in beats if b > 1e-3]
-    if len(beats) < 2:
-        return np.array([0.0, 60 / DEFAULT_BPM]), np.array([0, TPQ])
-    k = max(1, round(beats[0] / (beats[1] - beats[0])))
-    if downbeats:
-        d = int(np.argmin(np.abs(np.array(beats) - downbeats[0])))
-        k += (-(k + d)) % bpb
-    times = np.array([0.0] + beats)
-    ticks = np.array([0] + [(k + i) * TPQ for i in range(len(beats))])
-    return times, ticks
+    if len(beats) < 2 or beats[-1] <= 1e-3:
+        return np.array([0.0, 60 / DEFAULT_BPM]), np.array([0, TPQ]), [0]
+    seconds, units = np.array(beats), np.zeros(len(beats), int)
+    units[:] = meters[0][2]
+    for i, _, unit in meters:
+        units[i:] = unit
+    steps = 4 * TPQ // units
+    ticks = np.concatenate([[0], np.cumsum(steps[:-1])])
+    first = int(np.argmax(seconds > 1e-3))  # a beat at 0 s cannot follow the knot at 0 s
+    gap = seconds[min(first + 1, len(beats) - 1)] - seconds[first]
+    lead = int(steps[first]) * (max(1, round(seconds[first] / gap)) if gap > 0 else 1)
+    start, per_bar, unit = meters[0]
+    lead += int(-(lead + ticks[start] - ticks[first]) % (per_bar * 4 * TPQ // unit))
+    ticks += lead - ticks[first]
+    changes = [0] + [int(ticks[i]) for i, _, _ in meters[1:]]
+    return np.concatenate([[0.0], seconds[first:]]), np.concatenate([[0], ticks[first:]]), changes
 
 
 def sec_to_tick(t: float, times: np.ndarray, ticks: np.ndarray) -> int:
@@ -66,14 +77,15 @@ def sec_to_tick(t: float, times: np.ndarray, ticks: np.ndarray) -> int:
     return int(round(ticks[-1] + (t - times[-1]) * slope))
 
 
-def tempo_track(times: np.ndarray, ticks: np.ndarray, bpb: int) -> mido.MidiTrack:
-    """Track 0: time signature plus one set_tempo at every knot."""
-    events = [(0, mido.MetaMessage("time_signature", numerator=bpb, denominator=4))]
+def tempo_track(times: np.ndarray, ticks: np.ndarray, meters: list[tuple[int, int, int]], changes: list[int]) -> mido.MidiTrack:
+    """Track 0: every time signature at its tick plus one set_tempo at every knot."""
+    events = [(tick, mido.MetaMessage("time_signature", numerator=count, denominator=unit))
+              for tick, (_, count, unit) in zip(changes, meters, strict=False)]
     for i in range(len(times) - 1):
         beats = (ticks[i + 1] - ticks[i]) / TPQ
         us = int(round((times[i + 1] - times[i]) / beats * 1e6))
         events.append((int(ticks[i]), mido.MetaMessage("set_tempo", tempo=us)))
-    return to_track(events, "tempo")
+    return to_track(sorted(events, key=lambda e: e[0]), "tempo")
 
 
 def to_track(events: list[tuple[int, mido.Message]], name: str) -> mido.MidiTrack:
@@ -105,6 +117,22 @@ def drop_zero_length(notes: list[dict]) -> list[dict]:
     return [n for n in notes if n["end"] - n["start"] > 1e-3]
 
 
+def end_before_repeat(notes: list[dict]) -> list[dict]:
+    """End a note where its pitch starts again, and join onsets within SAME_HIT_S. MIDI has one note-off per pitch, so the
+    earlier note's would cut the later note short (Dettato holds ring over: demo guitar, 362 notes cut to ~60 ms)."""
+    out, last = [], {}
+    for n in sorted(notes, key=lambda n: (n["start"], n["pitch"])):
+        prev = last.get(n["pitch"])
+        if prev and n["start"] - prev["start"] < SAME_HIT_S:
+            prev["end"] = max(prev["end"], n["end"])
+            continue
+        if prev:
+            prev["end"] = min(prev["end"], n["start"])
+        last[n["pitch"]] = n = dict(n)
+        out.append(n)
+    return out
+
+
 def main_instrument(notes: list[dict]) -> str:
     """Most frequent instrument label among a stem's notes."""
     return Counter(n["instrument"] for n in notes).most_common(1)[0][0]
@@ -126,27 +154,29 @@ def group_tracks(stem_notes: dict[str, list[dict]]) -> list[tuple[str, list[dict
 
 
 def write_midi(path: Path, stem_notes: dict[str, list[dict]],
-               beats: list[float], downbeats: list[float]) -> None:
-    """Write a type-1 MIDI with the beat-derived tempo map and one track per instrument."""
-    bpb = beats_per_bar(beats, downbeats)
-    times, ticks = build_knots(beats, downbeats, bpb)
+               beats: list[float], meters: list[tuple[int, int, int]]) -> None:
+    """Write a type-1 MIDI with the beat-derived tempo map, its time signatures and one track per instrument."""
+    times, ticks, changes = build_knots(beats, meters)
     mid = mido.MidiFile(type=1, ticks_per_beat=TPQ)
-    mid.tracks.append(tempo_track(times, ticks, bpb))
+    mid.tracks.append(tempo_track(times, ticks, meters, changes))
     for name, notes, channel, program in group_tracks(stem_notes):
         mid.tracks.append(note_track(name, notes, channel, program, times, ticks))
     mid.save(path)
 
 
 def main(work: Path, variant: str) -> None:
-    """Write <stem>.mid for each transcribed stem of 02_midi/<variant>/ and the combined song.mid."""
-    analysis = json.loads((work / "00_prep" / "analysis.json").read_text())
-    beats, downbeats = analysis["beats"], analysis["downbeats"]
+    """Write <stem>.mid for each transcribed stem of 02_midi/<variant>/, the combined song.mid and song_quantised.mid."""
+    grid = json.loads((work / "00_prep" / "beats.json").read_text())
+    beats, meters = grid["beats"], meter_changes(grid["beats"], grid["bars"])
     midi_dir = work / "02_midi" / variant
-    stem_notes = {p.stem: drop_zero_length(json.loads(p.read_text())["notes"])
+    stem_notes = {p.stem: end_before_repeat(drop_zero_length(json.loads(p.read_text())["notes"]))
                   for p in sorted(midi_dir.glob("*.json"))}
     for stem, notes in stem_notes.items():
-        write_midi(midi_dir / f"{stem}.mid", {stem: notes}, beats, downbeats)
-    write_midi(midi_dir / "song.mid", stem_notes, beats, downbeats)
+        write_midi(midi_dir / f"{stem}.mid", {stem: notes}, beats, meters)
+    write_midi(midi_dir / "song.mid", stem_notes, beats, meters)
+    tight, pulse = tighten(stem_notes, beats)
+    tight = {stem: end_before_repeat(notes) for stem, notes in tight.items()}
+    write_midi(midi_dir / "song_quantised.mid", tight, pulse, meters)
 
 
 if __name__ == "__main__":

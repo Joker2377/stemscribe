@@ -4,7 +4,7 @@ Turn a song into multitrack MIDI (lead / backing vocals, bass, drums, piano, two
 
 ![Workflow](assets/workflow.svg)
 
-Personal, non-commercial use: the MuScriptor and BS-Roformer-SW weights are CC BY-NC. [Dettato](https://github.com/kobimusic/dettato) (guitar and piano notes) is Apache-2.0.
+Personal, non-commercial use: the MuScriptor, BS-Roformer-SW and [SheetSage2-Refined](https://github.com/anime-song/SheetSage2-Refined) (beats and bar lines) weights are CC BY-NC. [Dettato](https://github.com/kobimusic/dettato) (guitar, piano and drum notes) is Apache-2.0.
 
 ## Setup
 
@@ -19,7 +19,7 @@ Set up this repo by following the README Setup section: check python 3.11, uv, f
 Each stage runs in its own venv under `envs/`. Create one per file in `requirements/`:
 
 ```
-for name in beat_this separator muscriptor dettato tools; do
+for name in sheetsage separator muscriptor dettato tools; do
   uv venv envs/$name --python 3.11
   uv pip install --python envs/$name/Scripts/python.exe -r requirements/$name.txt \
       --extra-index-url https://download.pytorch.org/whl/cu128
@@ -46,7 +46,7 @@ python server.py            # open http://localhost:8000
 2. Click the finished song. Each track gets its own lane.
 3. **Space** plays or pauses. Click the roll to jump. Scroll to move, and Ctrl+scroll to zoom.
 4. Use the sliders for overall volume, the balance between the original and the MIDI, and per-track volume. **M** mutes a track and **S** solos it.
-5. Download `song.mid`.
+5. Download `song.mid`, or **量化版** (`song_quantised.mid`): the same notes moved halfway to the beat grid.
 
 **Command line**
 

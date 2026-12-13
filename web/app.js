@@ -103,7 +103,7 @@ function closeResult() {
   current = shown = null;
   $("roll").hidden = true;
   $("play").disabled = true;
-  $("download").hidden = true;
+  for (const id of ["download", "download-quantised"]) $(id).hidden = true;
 }
 
 // Most frequent instrument label among a track's notes.
@@ -135,12 +135,20 @@ function rank(name) {
   return i < 0 ? ORDER.length : i;
 }
 
+// Point a download link at one of the song's MIDI files and show it.
+function offerDownload(id, s, file, suffix) {
+  $(id).href = `/files/${s.id}/02_midi/${s.variant}/${file}`;
+  $(id).download = s.name.replace(/\W+/g, "_") + suffix + ".mid";
+  $(id).hidden = false;
+}
+
 // Build the result view: lanes, transport, and the stems + original audio (decoded in the background).
 async function showResult(s) {
   closeResult();
   shown = s.id;
   $("progress").hidden = true;
   const analysis = await getJSON(`/files/${s.id}/00_prep/analysis.json`);
+  const grid = await getJSON(`/files/${s.id}/00_prep/beats.json`);
   const tracks = await loadTracks(s);
   if (shown !== s.id) return;
   const ctx = new AudioContext();
@@ -148,15 +156,14 @@ async function showResult(s) {
   player.master = $("master").classList.contains("on");
   player.volume = Number($("volume").value);
   setLevels(tracks, player, Number($("balance").value));
-  const roll = new Roll($("lanes"), tracks, analysis.beats, analysis.downbeats, analysis.duration_s,
+  const roll = new Roll($("lanes"), tracks, grid.beats, grid.downbeats, analysis.duration_s,
                         (t) => player.seek(t));
   current = { id: s.id, player, roll, tracks, duration: analysis.duration_s };
   renderHeads(tracks, player);
   $("roll").hidden = false;
   $("play").disabled = false;
-  $("download").href = `/files/${s.id}/02_midi/${s.variant}/song.mid`;
-  $("download").download = s.name.replace(/\W+/g, "_") + ".mid";
-  $("download").hidden = false;
+  offerDownload("download", s, "song.mid", "");
+  offerDownload("download-quantised", s, "song_quantised.mid", "_quantised");
   loadAudio(s, ctx, player);
 }
 

@@ -198,12 +198,13 @@ def remove_song(song_id: str) -> dict:
 
 @mcp.tool()
 def summary(song_id: str) -> dict:
-    """Overview of a finished song: duration, tempo, song.mid path and per-track note count / range."""
+    """Overview of a finished song: duration, tempo, paths of song.mid and its quantised version, and per-track note count / range."""
     work = run.WORK / check_song_id(song_id)
-    analysis = json.loads((work / "00_prep" / "analysis.json").read_text())
+    analysis, grid = (json.loads((work / "00_prep" / name).read_text()) for name in ("analysis.json", "beats.json"))
     tracks = {p.stem: track_summary(json.loads(p.read_text())["notes"]) for p in sorted(midi_dir(song_id).glob("*.json"))}
-    return {"duration_s": round(analysis["duration_s"], 1), "bpm": bpm_from_beats(analysis.get("beats", [])),
-            "midi": str(midi_dir(song_id) / "song.mid"), "tracks": tracks}
+    return {"duration_s": round(analysis["duration_s"], 1), "bpm": bpm_from_beats(grid["beats"]),
+            "midi": str(midi_dir(song_id) / "song.mid"),
+            "midi_quantised": str(midi_dir(song_id) / "song_quantised.mid"), "tracks": tracks}
 
 
 @mcp.tool()

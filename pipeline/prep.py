@@ -1,6 +1,6 @@
 """Stage 1: decode any input to a fixed-spec master.wav and write analysis.json.
 
-Runs in envs/beat_this.  Usage: prep.py <input_audio> <work_dir>
+Runs in envs/tools.  Usage: prep.py <input_audio> <work_dir>
 """
 import json
 import subprocess
@@ -51,13 +51,6 @@ def lr_correlation(audio: np.ndarray, lo_hz: float | None = None, hi_hz: float |
     return float(np.corrcoef(left, right)[0, 1])
 
 
-def track_beats(wav: Path) -> tuple[list[float], list[float]]:
-    """Return beat and downbeat times in seconds using beat_this (no DBN)."""
-    from beat_this.inference import File2Beats
-    beats, downbeats = File2Beats(checkpoint_path="final0", device="cuda", dbn=False)(str(wav))
-    return [float(b) for b in beats], [float(d) for d in downbeats]
-
-
 def main(src: Path, work: Path) -> None:
     """Run all prep steps and write 00_prep/master.wav + analysis.json."""
     out = work / "00_prep"
@@ -70,7 +63,6 @@ def main(src: Path, work: Path) -> None:
     audio, gain_db = peak_normalize(audio)
     sf.write(master, audio, SR, subtype="FLOAT")
 
-    beats, downbeats = track_beats(master)
     analysis = {
         "sample_rate": SR,
         "duration_s": len(audio) / SR,
@@ -78,8 +70,6 @@ def main(src: Path, work: Path) -> None:
         "clipped_samples": clipped,
         "lr_corr_full": lr_correlation(audio),
         "lr_corr_200_5k": lr_correlation(audio, 200, 5000),
-        "beats": beats,
-        "downbeats": downbeats,
     }
     (out / "analysis.json").write_text(json.dumps(analysis, indent=1))
 

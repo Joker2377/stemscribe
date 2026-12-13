@@ -36,6 +36,7 @@ MIN_NOTE_S = {s: 0.04 for s in LAG_S}
 LAG_S["drums"] = 0.013
 # Dettato's lag, median over 12 Slakh validation tracks. Its note ends are good as they are: the 12 dB tail trim lowers
 # onset+offset F1 (validation guitar .631 -> .606, piano .572 -> .501), so its stems are not in DROP_DB's reach.
+# Its drum hits have none (0.3 ms).
 DETTATO_LAG_S = {"guitar": 0.0151, "piano": 0.0028}
 PEAK_S = 0.1  # the attack peak is searched in the first 100 ms of a note
 MIN_LEN_S = 0.05
@@ -160,6 +161,14 @@ def settings(stem: str, model: str) -> tuple[float, float | None]:
     return LAG_S.get(stem, 0.0), DROP_DB.get(stem)
 
 
+def by_model(data: dict) -> dict[str, list[dict]]:
+    """A stem's notes by the model that wrote them: the file's, unless a note names its own (the toms in Dettato's drums)."""
+    out: dict[str, list[dict]] = {data.get("model", ""): []}
+    for n in data["notes"]:
+        out.setdefault(n.get("model", data.get("model", "")), []).append(n)
+    return out
+
+
 def main(work: Path, variant: str, midi_variant: str) -> None:
     """Refine every stem json of 02_midi/<midi_variant>/ into 02_midi/<midi_variant>_refined/,
     measuring against the audio of 01_stems/<variant>/."""
@@ -167,15 +176,16 @@ def main(work: Path, variant: str, midi_variant: str) -> None:
     dst.mkdir(parents=True, exist_ok=True)
     for path in sorted(src.glob("*.json")):
         stem, data = path.stem, json.loads(path.read_text())
-        lag, drop = settings(stem, data.get("model", ""))
         power, sr = mono_power(work / "01_stems" / variant / f"{stem}.wav")
         min_len = MIN_NOTE_S.get(stem, 0.0)
-        data["notes"] = refine(data["notes"], power, sr, lag, drop, min_len,
-                               crowd_trim=stem != "drums")
-        data["refine"] = {"lag_s": lag, "drop_db": drop, "min_note_s": min_len,
-                          "silence_db": SILENCE_DB, "poly_max": POLY_MAX}
+        used = {model: settings(stem, model) for model in by_model(data)}
+        refined = [n for model, notes in by_model(data).items()
+                   for n in refine(notes, power, sr, *used[model], min_len, crowd_trim=stem != "drums")]
+        data["notes"] = sorted(refined, key=lambda n: (n["start"], n["pitch"]))
+        data["refine"] = {"lag_s_drop_db": used, "min_note_s": min_len, "silence_db": SILENCE_DB, "poly_max": POLY_MAX}
         (dst / path.name).write_text(json.dumps(data))
-        print(f"{stem}: lag {lag * 1000:.1f} ms, tail drop {drop} dB", flush=True)
+        for model, (lag, drop) in used.items():
+            print(f"{stem} ({model}): lag {lag * 1000:.1f} ms, tail drop {drop} dB", flush=True)
 
 
 if __name__ == "__main__":

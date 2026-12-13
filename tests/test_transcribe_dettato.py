@@ -5,8 +5,9 @@ from types import SimpleNamespace
 
 from run import DETTATO_STEMS, final_variant, stages
 
-from refine_notes import DROP_DB, LAG_S, settings
-from transcribe_dettato import copy_other_stems, stem_notes
+from beats import to_json
+from refine_notes import DROP_DB, LAG_S, by_model, settings
+from transcribe_dettato import copy_other_stems, drum_hits, stem_notes
 
 
 def make_track(program, *starts, is_drum=False):
@@ -44,8 +45,24 @@ def test_refine_settings_follow_the_model():
     assert 0 < lag < LAG_S["guitar"] and drop is None
 
 
+def test_toms_come_from_the_other_model():
+    """Dettato's kick stays, its tom goes, MuScriptor's tom comes in and keeps its own model for the lag."""
+    track = SimpleNamespace(program=0, is_drum=True, notes=[(2.0, 2.1, 36, 90), (1.0, 1.1, 45, 90)])
+    others = [{"pitch": p, "start": 0.5, "end": 0.6, "instrument": "drums"} for p in (36, 47)]
+    notes = drum_hits([track, make_track(30, 3.0)], others, "muscriptor")
+    assert [(n["pitch"], n["start"]) for n in notes] == [(47, 0.5), (36, 2.0)]
+    groups = by_model({"model": "dettato", "notes": notes})
+    assert {m: [n["pitch"] for n in ns] for m, ns in groups.items()} == {"dettato": [36], "muscriptor": [47]}
+    assert settings("drums", "dettato")[0] == 0.0 and settings("drums", "muscriptor")[0] == LAG_S["drums"]
+
+
+def test_beats_json_keeps_the_bars():
+    out = to_json({"audio": "x", "beats": [1, 2], "downbeats": [1], "bars": [{"start": 1, "beats": 5, "unit": 4, "meter": "5/4"}]})
+    assert out == {"beats": [1.0, 2.0], "downbeats": [1.0], "bars": [{"start": 1.0, "beats": 5, "unit": 4}]}
+
+
 def test_stages_split_the_stems_between_models():
     """MuScriptor skips what Dettato transcribes, and the last stage writes the final variant."""
     rows = {stage: (args, marker) for stage, _, _, args, marker in stages(Path("a.mp3"), Path("w"), "bs_roformer_sw")}
-    assert f"--skip={DETTATO_STEMS}" in rows["transcribe"][0] and rows["transcribe_dettato"][0][-1] == DETTATO_STEMS
-    assert rows["merge"][1] == f"02_midi/{final_variant('bs_roformer_sw')}/song.mid"
+    assert f"--skip={DETTATO_STEMS}" in rows["transcribe"][0] and rows["transcribe_dettato"][0][-1] == f"{DETTATO_STEMS},drums"
+    assert rows["merge"][1] == f"02_midi/{final_variant('bs_roformer_sw')}/song_quantised.mid"
