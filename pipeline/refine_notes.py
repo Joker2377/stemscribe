@@ -1,4 +1,4 @@
-"""Stage 3.2: fix MuScriptor's constant onset lag and over-long note tails.
+"""Stage 3.2: fix the transcriber's constant onset lag and over-long note tails.
 
 Runs in envs/tools.  Usage: refine_notes.py <work_dir> <stem_variant> [midi_variant=stem_variant]
 Reads 01_stems/<v>/<stem>.wav + 02_midi/<m>/<stem>.json, writes 02_midi/<m>_refined/<stem>.json.
@@ -34,6 +34,9 @@ MIN_NOTE_S = {s: 0.04 for s in LAG_S}
 # Windowed flow, 22 Slakh tracks: drum onsets sit a median 13 ms late (demo vs. its own spectral flux: 11 ms);
 # the other stems are within 3 ms. Added after MIN_NOTE_S so short drum hits are not dropped.
 LAG_S["drums"] = 0.013
+# Dettato's lag, median over 12 Slakh validation tracks. Its note ends are good as they are: the 12 dB tail trim lowers
+# onset+offset F1 (validation guitar .631 -> .606, piano .572 -> .501), so its stems are not in DROP_DB's reach.
+DETTATO_LAG_S = {"guitar": 0.0151, "piano": 0.0028}
 PEAK_S = 0.1  # the attack peak is searched in the first 100 ms of a note
 MIN_LEN_S = 0.05
 # Slakh piano F1+off test / val: 90 dB .385 -> .387 / .328 -> .326, other stems unchanged; 60 dB cut real quiet
@@ -150,6 +153,13 @@ def refine(notes: list[dict], power: np.ndarray, sr: int, lag: float, drop_db: f
     return out
 
 
+def settings(stem: str, model: str) -> tuple[float, float | None]:
+    """(onset lag in seconds, tail drop in dB or None) for a stem transcribed by `model`."""
+    if model == "dettato":
+        return DETTATO_LAG_S.get(stem, 0.0), None
+    return LAG_S.get(stem, 0.0), DROP_DB.get(stem)
+
+
 def main(work: Path, variant: str, midi_variant: str) -> None:
     """Refine every stem json of 02_midi/<midi_variant>/ into 02_midi/<midi_variant>_refined/,
     measuring against the audio of 01_stems/<variant>/."""
@@ -157,15 +167,15 @@ def main(work: Path, variant: str, midi_variant: str) -> None:
     dst.mkdir(parents=True, exist_ok=True)
     for path in sorted(src.glob("*.json")):
         stem, data = path.stem, json.loads(path.read_text())
-        drop = DROP_DB.get(stem)
+        lag, drop = settings(stem, data.get("model", ""))
         power, sr = mono_power(work / "01_stems" / variant / f"{stem}.wav")
         min_len = MIN_NOTE_S.get(stem, 0.0)
-        data["notes"] = refine(data["notes"], power, sr, LAG_S.get(stem, 0.0), drop, min_len,
+        data["notes"] = refine(data["notes"], power, sr, lag, drop, min_len,
                                crowd_trim=stem != "drums")
-        data["refine"] = {"lag_s": LAG_S.get(stem, 0.0), "drop_db": drop, "min_note_s": min_len,
+        data["refine"] = {"lag_s": lag, "drop_db": drop, "min_note_s": min_len,
                           "silence_db": SILENCE_DB, "poly_max": POLY_MAX}
         (dst / path.name).write_text(json.dumps(data))
-        print(f"{stem}: lag {LAG_S.get(stem, 0.0) * 1000:.1f} ms, tail drop {drop} dB", flush=True)
+        print(f"{stem}: lag {lag * 1000:.1f} ms, tail drop {drop} dB", flush=True)
 
 
 if __name__ == "__main__":

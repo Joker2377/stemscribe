@@ -4,7 +4,7 @@ Turn a song into multitrack MIDI (lead / backing vocals, bass, drums, piano, two
 
 ![Workflow](assets/workflow.svg)
 
-Personal, non-commercial use: the MuScriptor and BS-Roformer-SW weights are CC BY-NC.
+Personal, non-commercial use: the MuScriptor and BS-Roformer-SW weights are CC BY-NC. [Dettato](https://github.com/kobimusic/dettato) (guitar and piano notes) is Apache-2.0.
 
 ## Setup
 
@@ -19,7 +19,7 @@ Set up this repo by following the README Setup section: check python 3.11, uv, f
 Each stage runs in its own venv under `envs/`. Create one per file in `requirements/`:
 
 ```
-for name in beat_this separator muscriptor tools; do
+for name in beat_this separator muscriptor dettato tools; do
   uv venv envs/$name --python 3.11
   uv pip install --python envs/$name/Scripts/python.exe -r requirements/$name.txt \
       --extra-index-url https://download.pytorch.org/whl/cu128
@@ -54,7 +54,7 @@ python server.py            # open http://localhost:8000
 python run.py song.mp3
 ```
 
-The result is `work/<song_id>/02_midi/bs_roformer_sw_dry_win_refined_modelassign/song.mid`. Steps that already finished are skipped on re-runs. To redo some of them, pass `--force transcribe,merge`.
+The result is `work/<song_id>/02_midi/bs_roformer_sw_dry_duo_refined_modelassign/song.mid`. Steps that already finished are skipped on re-runs. To redo some of them, pass `--force transcribe,merge`.
 
 **From Claude Code (MCP)**
 

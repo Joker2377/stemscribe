@@ -1,10 +1,11 @@
 """Stage 3a: transcribe each stem with MuScriptor into 02_midi/<variant>/<stem>.json note lists.
 
-Runs in envs/muscriptor.  Usage: transcribe.py <work_dir> <stem_variant> [model_size] [--window]
+Runs in envs/muscriptor.  Usage: transcribe.py <work_dir> <stem_variant> [model_size] [--window] [--skip=stem,stem]
 Note format: {"pitch", "start", "end", "instrument"} with times in seconds.
 --window: two half-offset passes without tie forcing, stitched from window centres (window_stitch.py),
 written to 02_midi/<stem_variant>_win/. MuScriptor's tie forcing carries a wrong held note on chunk after
 chunk (demo lead vocal: a stuck A4 through a 30 s silence, then 5 s of A4 where B4/C#5 is sung).
+--skip: leave these stems to another transcriber (transcribe_dettato.py).
 MIDI writing (tempo map) lives in merge.py so it is shared by every model.
 """
 import json
@@ -86,8 +87,8 @@ def transcribe_windowed(model: TranscriptionModel, wav: Path, instruments: list[
     return combine(notes_a, notes_b, bad_a | bad_b)
 
 
-def main(work: Path, variant: str, size: str, window: bool = False) -> None:
-    """Transcribe every non-silent stem of 01_stems/<variant>/ into 02_midi/<variant>[_win]/."""
+def main(work: Path, variant: str, size: str, window: bool = False, skip: frozenset[str] = frozenset()) -> None:
+    """Transcribe every non-silent stem not in `skip` of 01_stems/<variant>/ into 02_midi/<variant>[_win]/."""
     midi_variant = f"{variant}_win" if window else variant
     stems, out = work / "01_stems" / variant, work / "02_midi" / midi_variant
     out.mkdir(parents=True, exist_ok=True)
@@ -95,7 +96,7 @@ def main(work: Path, variant: str, size: str, window: bool = False) -> None:
     summary = {"model": f"muscriptor-{size}" + ("-window" if window else ""), "notes": {}}
     for stem, instruments in STEM_INSTRUMENTS.items():
         wav = stems / f"{stem}.wav"
-        if not wav.exists() or is_silent(wav):
+        if stem in skip or not wav.exists() or is_silent(wav):
             print(f"skip {stem}", flush=True)
             continue
         done = out / f"{stem}.json"
@@ -111,5 +112,6 @@ def main(work: Path, variant: str, size: str, window: bool = False) -> None:
 
 
 if __name__ == "__main__":
-    args = [a for a in sys.argv[1:] if a != "--window"]
-    main(Path(args[0]), args[1], args[2] if len(args) > 2 else "medium", "--window" in sys.argv)
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    skipped = next((a.removeprefix("--skip=") for a in sys.argv if a.startswith("--skip=")), "")
+    main(Path(args[0]), args[1], args[2] if len(args) > 2 else "medium", "--window" in sys.argv, frozenset(skipped.split(",")))
