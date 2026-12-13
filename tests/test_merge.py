@@ -1,11 +1,12 @@
 """Alignment check for merge.py: tempo change 90 -> 140 BPM must not drift."""
+import json
 import tempfile
 from pathlib import Path
 
 import mido
 import numpy as np
 
-from merge import TPQ, build_knots, end_before_repeat, meter_changes, write_midi
+from merge import TPQ, build_knots, end_before_repeat, main, meter_changes, write_midi
 
 
 def synth_beats() -> tuple[list[float], list[float]]:
@@ -64,6 +65,25 @@ def test_songs_without_beats_get_a_default_tempo() -> None:
     assert meter_changes([], []) == [(0, 4, 4)]
     times, ticks, changes = build_knots([], [(0, 4, 4)])
     assert times.tolist() == [0.0, 0.5] and ticks.tolist() == [0, TPQ] and changes == [0]
+
+
+def test_main_writes_both_versions_without_adding_tracks() -> None:
+    """Every track is in quantised/tracks.json, and the folder's own json files are still only the tracks."""
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        midi = work / "02_midi" / "v"
+        (work / "00_prep").mkdir()
+        midi.mkdir(parents=True)
+        beats = [0.5 * i for i in range(1, 30)]
+        (work / "00_prep" / "beats.json").write_text(json.dumps({"beats": beats, "bars": [{"start": 0.5, "beats": 4, "unit": 4}]}))
+        for stem, late in (("bass", 0.02), ("lead_vocals", 0.05)):
+            notes = [{"pitch": 40, "start": b + late, "end": b + 0.2, "instrument": "voice"} for b in beats[:8]]
+            (midi / f"{stem}.json").write_text(json.dumps({"notes": notes}))
+        main(work, "v")
+        tracks = json.loads((midi / "quantised" / "tracks.json").read_text())
+        assert sorted(tracks) == sorted(p.stem for p in midi.glob("*.json")) == ["bass", "lead_vocals"]
+        assert abs(tracks["bass"][0]["start"] - 0.51) < 1e-6 and abs(tracks["lead_vocals"][0]["start"] - 0.55) < 1e-6
+        assert (midi / "song.mid").exists() and (midi / "song_quantised.mid").exists()
 
 
 def test_repeated_pitch_ends_the_earlier_note() -> None:

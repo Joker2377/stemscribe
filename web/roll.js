@@ -131,7 +131,7 @@ function mmss(t) {
 }
 
 // Pitch range and longest note of a track (for lane scaling and the visible-note search).
-function prepareLane(t) {
+export function prepareLane(t) {
   const pitches = t.notes.map((n) => n.pitch);
   t.lo = pitches.length ? Math.min(...pitches) : 60;
   t.hi = pitches.length ? Math.max(...pitches) : 72;

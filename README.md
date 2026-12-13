@@ -46,7 +46,8 @@ python server.py            # open http://localhost:8000
 2. Click the finished song. Each track gets its own lane.
 3. **Space** plays or pauses. Click the roll to jump. Scroll to move, and Ctrl+scroll to zoom.
 4. Use the sliders for overall volume, the balance between the original and the MIDI, and per-track volume. **M** mutes a track and **S** solos it.
-5. Download `song.mid`, or **量化版** (`song_quantised.mid`): the same notes moved halfway to the beat grid.
+5. **量化** switches what you see and hear between the notes as transcribed and the quantised version.
+6. Download `song.mid`, or **量化版** (`song_quantised.mid`): the same notes moved halfway to the beat grid.
 
 **Command line**
 

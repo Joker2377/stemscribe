@@ -1,7 +1,7 @@
 // Page logic: song list + upload, progress view, result view (roll + MIDI / stem / original playback).
 import { family } from "./synth.js";
 import { Player, audible, balanceLevels } from "./player.js";
-import { LANE_H, RULER_H, Roll } from "./roll.js";
+import { LANE_H, RULER_H, Roll, prepareLane } from "./roll.js";
 
 const ORDER = ["lead_vocals", "backing_vocals", "guitar_1", "guitar_2", "piano", "bass", "drums", "other"];
 const COLORS = ["#ff7a7a", "#ffb37a", "#ffe07a", "#b5f07a", "#7af0c8", "#7ac8ff", "#a88cff", "#ff8ce0"];
@@ -118,15 +118,34 @@ async function loadTracks(s) {
   const base = `/files/${s.id}/02_midi/${s.variant}/`;
   const names = [...s.tracks].sort((a, b) => rank(a) - rank(b));
   const tracks = await Promise.all(names.map(async (name, i) => {
-    const notes = (await getJSON(base + name + ".json")).notes
-      .filter((n) => n.end - n.start > 1e-3)  // same as merge.drop_zero_length
-      .sort((a, b) => a.start - b.start);
+    const notes = playable((await getJSON(base + name + ".json")).notes);
     const instrument = mainInstrument(notes);
     const stem = s.stems[name]?.split("/").pop().replace(".wav", "");  // guitar_1 and guitar_2 share "guitar"
     return { name, notes, instrument, kind: family(instrument), color: COLORS[i % COLORS.length],
              volume: 1, stem, stemVolume: 1, mute: false, solo: false };
   }));
   return tracks.filter((t) => t.notes.length);
+}
+
+// Notes in the order the player needs, without zero-length ones (same as merge.drop_zero_length).
+function playable(notes) {
+  return notes.filter((n) => n.end - n.start > 1e-3).sort((a, b) => a.start - b.start);
+}
+
+// Give every track its two note lists: as transcribed and quantised. False for songs merged before there was a quantised one.
+async function loadVersions(s, tracks) {
+  const r = await fetch(`/files/${s.id}/02_midi/${s.variant}/quantised/tracks.json`);
+  const quantised = r.ok ? await r.json() : null;
+  for (const t of tracks) t.versions = { original: t.notes, quantised: quantised ? playable(quantised[t.name]) : t.notes };
+  return quantised !== null;
+}
+
+// Show and play one version of every track's notes.
+function useVersion(tracks, quantised) {
+  for (const t of tracks) {
+    t.notes = quantised ? t.versions.quantised : t.versions.original;
+    prepareLane(t);
+  }
 }
 
 // Position of a track name in ORDER (unknown names last).
@@ -150,7 +169,10 @@ async function showResult(s) {
   const analysis = await getJSON(`/files/${s.id}/00_prep/analysis.json`);
   const grid = await getJSON(`/files/${s.id}/00_prep/beats.json`);
   const tracks = await loadTracks(s);
+  const hasQuantised = await loadVersions(s, tracks);
   if (shown !== s.id) return;
+  useVersion(tracks, $("quantised").classList.contains("on"));
+  $("quantised").disabled = !hasQuantised;
   const ctx = new AudioContext();
   const player = new Player(ctx, tracks);
   player.master = $("master").classList.contains("on");
@@ -163,7 +185,7 @@ async function showResult(s) {
   $("roll").hidden = false;
   $("play").disabled = false;
   offerDownload("download", s, "song.mid", "");
-  offerDownload("download-quantised", s, "song_quantised.mid", "_quantised");
+  if (hasQuantised) offerDownload("download-quantised", s, "song_quantised.mid", "_quantised");
   loadAudio(s, ctx, player);
 }
 
@@ -314,6 +336,13 @@ balance.ondblclick = () => setBalance(0.5);
 $("master").onclick = () => {
   const on = $("master").classList.toggle("on");
   if (current) { current.player.master = on; current.player.applyMix(); }
+};
+// Transcribed or quantised notes (kept across songs); seeking to the current time reschedules the notes.
+$("quantised").onclick = () => {
+  const on = $("quantised").classList.toggle("on");
+  if (!current) return;
+  useVersion(current.tracks, on);
+  current.player.seek(current.player.time());
 };
 $("upload").onchange = (e) => e.target.files[0] && upload(e.target.files[0]);
 document.addEventListener("keydown", (e) => {

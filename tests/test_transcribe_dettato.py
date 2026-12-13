@@ -65,4 +65,4 @@ def test_stages_split_the_stems_between_models():
     """MuScriptor skips what Dettato transcribes, and the last stage writes the final variant."""
     rows = {stage: (args, marker) for stage, _, _, args, marker in stages(Path("a.mp3"), Path("w"), "bs_roformer_sw")}
     assert f"--skip={DETTATO_STEMS}" in rows["transcribe"][0] and rows["transcribe_dettato"][0][-1] == f"{DETTATO_STEMS},drums"
-    assert rows["merge"][1] == f"02_midi/{final_variant('bs_roformer_sw')}/song_quantised.mid"
+    assert rows["merge"][1] == f"02_midi/{final_variant('bs_roformer_sw')}/quantised/tracks.json"

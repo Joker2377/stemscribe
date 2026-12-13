@@ -17,6 +17,7 @@
   header { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #2c3038; }
   header h2 { margin: 0; font-size: 15px; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   button { background: #23262d; color: inherit; border: 1px solid #3a3f4b; border-radius: 3px; padding: 3px 8px; cursor: pointer; }
+  button:disabled { opacity: 0.4; cursor: default; }
   button.on { background: #4a6bd8; border-color: #4a6bd8; }
   a { color: #8fb0ff; }
   #view { flex: 1; overflow-y: auto; }
@@ -49,6 +50,7 @@
     <label>音量 <input id="volume" type="range" min="0" max="1.5" step="0.01" value="1"></label>
     <button id="master" title="播放完整原曲（各音軌加起來已等於原曲）">原曲</button>
     <label title="一次設定所有軌的 MIDI／音軌音量；之後各軌可再個別調整"><span id="audio">音訊</span> <input id="balance" type="range" min="0" max="1" step="0.01" value="0.5"> MIDI</label>
+    <button id="quantised" title="切換成量化版：音符往拍子靠攏一半，聽起來較流暢（人聲不動）。畫面和 MIDI 聲音一起切換，分離音軌和原曲不變">量化</button>
     <a id="download" hidden>song.mid</a>
     <a id="download-quantised" title="音符往拍子靠攏一半，聽起來較流暢；適合放進 DAW 編輯" hidden>量化版.mid</a>
   </header>

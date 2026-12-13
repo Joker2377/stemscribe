@@ -1,5 +1,5 @@
 """Stage 3b: turn 02_midi/<variant>/<stem>.json note lists into <stem>.mid and a multitrack song.mid, plus
-song_quantised.mid with tighter timing (groove.py).
+song_quantised.mid with tighter timing (groove.py) and quantised/tracks.json, the same notes for the web UI.
 
 Runs in envs/tools.  Usage: merge.py <work_dir> <stem_variant>
 Tempo map: one set_tempo per tracked beat and one time signature per meter change (beats.py), so songs that change
@@ -164,8 +164,15 @@ def write_midi(path: Path, stem_notes: dict[str, list[dict]],
     mid.save(path)
 
 
+def save_quantised(midi_dir: Path, tracks: dict[str, list[dict]]) -> None:
+    """Write quantised/tracks.json ({track: notes}); in a subfolder because every json next to song.mid counts as a track."""
+    out = midi_dir / "quantised"
+    out.mkdir(exist_ok=True)
+    (out / "tracks.json").write_text(json.dumps(tracks))
+
+
 def main(work: Path, variant: str) -> None:
-    """Write <stem>.mid for each transcribed stem of 02_midi/<variant>/, the combined song.mid and song_quantised.mid."""
+    """Write <stem>.mid for each transcribed stem of 02_midi/<variant>/, song.mid and the quantised version."""
     grid = json.loads((work / "00_prep" / "beats.json").read_text())
     beats, meters = grid["beats"], meter_changes(grid["beats"], grid["bars"])
     midi_dir = work / "02_midi" / variant
@@ -177,6 +184,7 @@ def main(work: Path, variant: str) -> None:
     tight, pulse = tighten(stem_notes, beats)
     tight = {stem: end_before_repeat(notes) for stem, notes in tight.items()}
     write_midi(midi_dir / "song_quantised.mid", tight, pulse, meters)
+    save_quantised(midi_dir, tight)
 
 
 if __name__ == "__main__":
