@@ -12,9 +12,8 @@ import tempfile
 from pathlib import Path
 
 import soundfile as sf
-from audio_separator.separator import Separator
 
-from separate_uvr import MODEL_DIR, stem_name
+from separate_uvr import run_model
 
 # stem -> dereverb model; anvuew's roformers are vocal-only, MDX23C also works on instruments
 MODELS = {
@@ -24,16 +23,6 @@ MODELS = {
 }
 DRY_NAMES = {"dry", "noreverb"}
 KARAOKE = "mel_band_roformer_karaoke_becruily.ckpt"  # outputs (Vocals)=lead, (Instrumental)=backing
-
-
-def run_model(wav: Path, model_file: str) -> dict:
-    """Run one audio-separator model on a wav; return {output stem name: (audio, sr)}."""
-    with tempfile.TemporaryDirectory() as tmp:
-        # ponytail: reloads the model per call (a few calls, a few s each); cache if stems grow
-        sep = Separator(model_file_dir=str(MODEL_DIR), output_dir=tmp, normalization_threshold=1.0)
-        sep.load_model(model_file)
-        files = [Path(tmp) / Path(f).name for f in sep.separate(str(wav))]
-        return {stem_name(f): sf.read(f, dtype="float32") for f in files}
 
 
 def dry_version(wav: Path, model_file: str) -> tuple:
