@@ -6,8 +6,7 @@ from types import SimpleNamespace
 from run import DETTATO_STEMS, final_variant, stages
 
 from beats import to_json
-from refine_notes import DROP_DB, LAG_S, by_model, settings
-from transcribe_dettato import copy_other_stems, drum_hits, stem_notes
+from transcribe_dettato import copy_other_stems, drum_hits, stem_notes, with_ends, with_lost_notes
 
 
 def make_track(program, *starts, is_drum=False):
@@ -38,22 +37,28 @@ def test_copy_leaves_out_dettato_stems(tmp_path):
     assert [p.name for p in dst.iterdir()] == ["bass.json"]
 
 
-def test_refine_settings_follow_the_model():
-    """Dettato notes get their own lag and no tail trim; MuScriptor's stay as tuned."""
-    assert settings("guitar", "muscriptor-medium-window") == (LAG_S["guitar"], DROP_DB["guitar"])
-    lag, drop = settings("guitar", "dettato")
-    assert 0 < lag < LAG_S["guitar"] and drop is None
-
-
 def test_toms_come_from_the_other_model():
-    """Dettato's kick stays, its tom goes, MuScriptor's tom comes in and keeps its own model for the lag."""
+    """Dettato's kick stays, its tom goes; MuScriptor's tom comes in, earlier by as much as its kicks are late."""
     track = SimpleNamespace(program=0, is_drum=True, notes=[(2.0, 2.1, 36, 90), (1.0, 1.1, 45, 90)])
-    others = [{"pitch": p, "start": 0.5, "end": 0.6, "instrument": "drums"} for p in (36, 47)]
-    notes = drum_hits([track, make_track(30, 3.0)], others, "muscriptor")
-    assert [(n["pitch"], n["start"]) for n in notes] == [(47, 0.5), (36, 2.0)]
-    groups = by_model({"model": "dettato", "notes": notes})
-    assert {m: [n["pitch"] for n in ns] for m, ns in groups.items()} == {"dettato": [36], "muscriptor": [47]}
-    assert settings("drums", "dettato")[0] == 0.0 and settings("drums", "muscriptor")[0] == LAG_S["drums"]
+    others = [{"pitch": p, "start": s, "end": s + 0.1, "instrument": "drums"} for p, s in ((36, 2.02), (47, 0.5))]
+    notes = drum_hits([track, make_track(30, 3.0)], others)
+    assert [(n["pitch"], round(n["start"], 3)) for n in notes] == [(47, 0.48), (36, 2.0)]
+
+
+def test_bass_takes_the_other_models_ends():
+    """A shared note ends where the other model says; one it lacks, or ends before our start, keeps its own end."""
+    bass = [{"pitch": 40, "start": s, "end": s + 5} for s in (1.0, 8.0, 20.0)]
+    other = [{"pitch": 40, "start": 1.02, "end": 1.5}, {"pitch": 41, "start": 8.0, "end": 8.5}, {"pitch": 40, "start": 19.96, "end": 19.98}]
+    assert [n["end"] for n in with_ends(bass, other)] == [1.5, 13.0, 25.0]
+
+
+def test_found_notes_join_the_stem():
+    """They get the stem's most common instrument, or the default one when the stem is empty."""
+    own = [{"pitch": 60, "start": 2.0, "end": 3.0, "instrument": "acoustic_guitar"}]
+    found = [{"pitch": 62, "start": 1.0, "end": 1.5}]
+    assert [(n["pitch"], n["instrument"]) for n in with_lost_notes(own, found, "guitar")] == [(62, "acoustic_guitar"), (60, "acoustic_guitar")]
+    assert [n.get("from_mix", False) for n in with_lost_notes(own, found, "guitar")] == [True, False]
+    assert with_lost_notes([], found, "piano")[0]["instrument"] == "acoustic_piano"
 
 
 def test_beats_json_keeps_the_bars():

@@ -16,7 +16,7 @@ ROOT = Path(__file__).parent
 WORK = ROOT / "work"
 PIPELINE = "pipeline"  # stage scripts, relative to ROOT
 
-DETTATO_STEMS = "guitar,piano"  # transcribed by Dettato alone; MuScriptor does the rest. Drums come from both (toms: MuScriptor)
+DETTATO_STEMS = "guitar,piano"  # transcribed by Dettato alone; MuScriptor does the rest. Drums and bass use both, see transcribe_dettato.py
 
 # separator name -> (venv, script, extra args); the name is also the stem/midi subfolder
 SEPARATORS = {

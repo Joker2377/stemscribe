@@ -59,7 +59,6 @@ def collect_notes(events, offset: float = 0.0) -> list[dict]:
 
 def transcribe_stem(model: TranscriptionModel, wav: Path, instruments: list[str] | None) -> list[dict]:
     """One pass over the stem with MuScriptor's default tie forcing."""
-    # ponytail: raw stream has a constant lag up to ~25 ms; refine_notes.py takes it out per stem.
     return collect_notes(model.transcribe(str(wav), instruments=instruments))
 
 
