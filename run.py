@@ -50,6 +50,7 @@ def stages(src: Path, work: Path, sep: str) -> list[tuple[str, str, str, list[st
         ("refine", "tools", f"{PIPELINE}/refine_notes.py", [w, dry, midi], f"02_midi/{refined}/guitar.json"),
         ("assign_guitars", "tools", f"{PIPELINE}/assign_guitars.py", [w, dry, refined, "model"], f"02_midi/{final_variant(sep)}/guitar_1.json"),
         ("merge", "tools", f"{PIPELINE}/merge.py", [w, final_variant(sep)], f"02_midi/{final_variant(sep)}/quantised/tracks.json"),
+        ("chiptune", "tools", f"{PIPELINE}/chiptune.py", [w, final_variant(sep)], f"02_midi/{final_variant(sep)}/instrumental_8bit.wav"),
     ]
 
 

@@ -103,7 +103,7 @@ function closeResult() {
   current = shown = null;
   $("roll").hidden = true;
   $("play").disabled = true;
-  for (const id of ["download", "download-quantised"]) $(id).hidden = true;
+  for (const id of ["download", "download-quantised", "download-8bit"]) $(id).hidden = true;
 }
 
 // Most frequent instrument label among a track's notes.
@@ -154,10 +154,10 @@ function rank(name) {
   return i < 0 ? ORDER.length : i;
 }
 
-// Point a download link at one of the song's MIDI files and show it.
+// Point a download link at one of the song's result files and show it.
 function offerDownload(id, s, file, suffix) {
   $(id).href = `/files/${s.id}/02_midi/${s.variant}/${file}`;
-  $(id).download = s.name.replace(/\W+/g, "_") + suffix + ".mid";
+  $(id).download = s.name.replace(/\W+/g, "_") + suffix + file.slice(file.lastIndexOf("."));
   $(id).hidden = false;
 }
 
@@ -186,6 +186,7 @@ async function showResult(s) {
   $("play").disabled = false;
   offerDownload("download", s, "song.mid", "");
   if (hasQuantised) offerDownload("download-quantised", s, "song_quantised.mid", "_quantised");
+  if (s.done.includes("chiptune")) offerDownload("download-8bit", s, "instrumental_8bit.wav", "_8bit");
   loadAudio(s, ctx, player);
 }
 

@@ -47,7 +47,7 @@ python server.py            # open http://localhost:8000
 3. **Space** plays or pauses. Click the roll to jump. Scroll to move, and Ctrl+scroll to zoom.
 4. Use the sliders for overall volume, the balance between the original and the MIDI, and per-track volume. **M** mutes a track and **S** solos it.
 5. **量化** switches what you see and hear between the notes as transcribed and the quantised version.
-6. Download `song.mid`, or **量化版** (`song_quantised.mid`): the same notes moved halfway to the beat grid.
+6. Download `song.mid`, or **量化版** (`song_quantised.mid`): the same notes moved halfway to the beat grid. **8-bit** (`instrumental_8bit.wav`) is the song without its singers, played with the sounds of an NES.
 
 **Command line**
 
@@ -55,7 +55,7 @@ python server.py            # open http://localhost:8000
 python run.py song.mp3
 ```
 
-The result is `work/<song_id>/02_midi/bs_roformer_sw_dry_duo_refined_modelassign/song.mid`. Steps that already finished are skipped on re-runs. To redo some of them, pass `--force transcribe,merge`.
+The result is `work/<song_id>/02_midi/bs_roformer_sw_dry_duo_refined_modelassign/song.mid`. Steps that already finished are skipped on re-runs. To redo some of them, pass `--force transcribe,merge`; the stages after them are not redone unless you name them too (the 8-bit version is `chiptune`).
 
 **From Claude Code (MCP)**
 
