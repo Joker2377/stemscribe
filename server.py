@@ -177,8 +177,8 @@ def song_info(work: Path) -> dict:
 
 
 def stem_name(track: str) -> str:
-    """Separated stem a MIDI track was transcribed from (guitar_1 / guitar_2 both come from the one guitar stem)."""
-    return "guitar" if track.startswith("guitar") else track
+    """Separated stem a MIDI track was transcribed from (guitar_1 / guitar_2 share the guitar stem, every other_<instrument> the other stem)."""
+    return next((s for s in ("guitar", "other") if track.startswith(s)), track)
 
 
 def track_stems(work: Path, tracks: list[str]) -> dict[str, str]:

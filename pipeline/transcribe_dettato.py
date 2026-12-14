@@ -1,9 +1,12 @@
-"""Stage 3a': transcribe the stems Dettato hears better than MuScriptor (guitar, piano, drums) and join them with the rest.
+"""Stage 3a': transcribe the stems Dettato hears better than MuScriptor (all but the bass) and join them with the rest.
 
 Runs in envs/dettato.  Usage: transcribe_dettato.py <work_dir> <stem_variant> <midi_variant> <out_variant> <stem,stem>
 Every other stem's note list is copied from 02_midi/<midi_variant>/ (transcribe.py), so 02_midi/<out_variant>/ is complete.
 - guitar, piano: the separated stem decides what the notes are: every pitched note is kept even when Dettato names another
   instrument, and drum hits are dropped. Notes the stem lost are taken from the full mix (mix_support.py)
+- lead and backing vocals: every pitched note is a sung one. On three real songs 5-8% of Dettato's lead notes disagree with a
+  pitch tracker, 11-19% of MuScriptor's
+- other: each note keeps the instrument Dettato names (Slakh onset F1 .20 -> .55); assign_guitars.py gives each one a track
 - drums: Dettato's hits, but MuScriptor's toms, which Dettato rarely hears (Slakh F1 .22 against .48). MuScriptor's drums are
   late by 0-20 ms depending on the song, measured on the hits both models have
 - bass: MuScriptor's notes, which are held too long, with the ends Dettato hears (Slakh onset+offset F1 .54 -> .87)
@@ -29,6 +32,8 @@ PROGRAM_NAMES = {
     "guitar": {"clean_electric_guitar": range(26, 29), "acoustic_guitar": range(24, 26), "distorted_electric_guitar": range(29, 32)},
     "piano": {"acoustic_piano": range(0, 4), "electric_piano": range(4, 6)},
     "bass": {"electric_bass": range(33, 40), "acoustic_bass": range(32, 33)},
+    "lead_vocals": {"voice": range(52, 55)},
+    "backing_vocals": {"voice": range(52, 55)},
 }
 
 
@@ -51,6 +56,13 @@ def stem_notes(tracks: list, stem: str) -> list[dict]:
     fallback = own.most_common(1)[0][0] if own else next(iter(PROGRAM_NAMES[stem]))
     notes = [{"pitch": int(pitch), "start": float(on), "end": float(off), "instrument": name or fallback}
              for name, (on, off, pitch, _) in named]
+    return sorted(notes, key=lambda n: (n["start"], n["pitch"]))
+
+
+def other_notes(tracks: list, names: dict[int, str]) -> list[dict]:
+    """All pitched notes of Dettato's tracks, sorted, each with its own instrument: names[program] and the program itself."""
+    notes = [{"pitch": int(pitch), "start": float(on), "end": float(off), "instrument": names[int(t.program)], "program": int(t.program)}
+             for t in tracks if not t.is_drum for on, off, pitch, _ in t.notes]
     return sorted(notes, key=lambda n: (n["start"], n["pitch"]))
 
 
@@ -113,7 +125,8 @@ def mix_candidates(model, mix: Path) -> dict[str, tuple[list[dict], np.ndarray]]
 
 def main(work: Path, variant: str, midi_variant: str, out_variant: str, stems: list[str]) -> None:
     """Write 02_midi/<out_variant>/ and its .done.json."""
-    from dettato.pipeline import Dettato  # lazy: the functions above are tested in a venv without dettato
+    from dettato.grouper.instruments import INSTRUMENTS, PROGRAM  # lazy: the functions above are tested in a venv without dettato
+    from dettato.pipeline import Dettato
 
     midi, wavs = work / "02_midi", work / "01_stems" / variant
     out = midi / out_variant
@@ -136,7 +149,12 @@ def main(work: Path, variant: str, midi_variant: str, out_variant: str, stems: l
         save("drums", drum_hits(tracks, read_notes(midi / midi_variant / "drums.json")))
     if bass := read_notes(midi / midi_variant / f"{ENDS_STEM}.json"):
         save(ENDS_STEM, with_ends(bass, stem_notes(hear(ENDS_STEM), ENDS_STEM)), "muscriptor, ends by dettato")
-    pitched = {s: stem_notes(hear(s), s) for s in stems if s != "drums"}
+    if "other" in stems and (notes := other_notes(hear("other"), dict(zip(PROGRAM.tolist(), INSTRUMENTS, strict=True)))):
+        save("other", notes)
+    pitched = {s: stem_notes(hear(s), s) for s in stems if s not in ("drums", "other")}
+    for stem, notes in pitched.items():
+        if notes and stem not in MIX_STEMS:
+            save(stem, notes)
     for stem, (mix, prior) in mix_candidates(model, work / "00_prep" / "master.wav").items():
         found, share = lost_notes(pitched[stem], mix, prior)
         summary["from_mix"][stem] = {"stem_has": round(share, 3), "added": len(found)}

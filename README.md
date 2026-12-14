@@ -1,10 +1,10 @@
 # stemscribe
 
-Turn a song into multitrack MIDI (lead / backing vocals, bass, drums, piano, two guitars, other) and play it back in the browser next to the original.
+Turn a song into multitrack MIDI (lead / backing vocals, bass, drums, piano, two guitars, and one track per other instrument) and play it back in the browser next to the original.
 
 ![Workflow](assets/workflow.svg)
 
-Personal, non-commercial use: the MuScriptor, BS-Roformer-SW and [SheetSage2-Refined](https://github.com/anime-song/SheetSage2-Refined) (beats and bar lines) weights are CC BY-NC. [Dettato](https://github.com/kobimusic/dettato) (guitar, piano and drum notes, bass note ends) is Apache-2.0.
+Personal, non-commercial use: the MuScriptor, BS-Roformer-SW and [SheetSage2-Refined](https://github.com/anime-song/SheetSage2-Refined) (beats and bar lines) weights are CC BY-NC. [Dettato](https://github.com/kobimusic/dettato) (all notes but the bass and toms, and the bass note ends) is Apache-2.0.
 
 ## Setup
 

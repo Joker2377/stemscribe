@@ -1,4 +1,5 @@
-"""Stage 3.5: split guitar MIDI into guitar_1 / guitar_2 by comparing each note's energy in two signals.
+"""Stage 3.5: give every player a track: split guitar MIDI into guitar_1 / guitar_2 by comparing each note's energy in two
+signals, and other into one other_<instrument> per instrument the transcriber named.
 
 Runs in envs/tools.  Usage: assign_guitars.py <work_dir> <stem_variant> <midi_variant> [pan|model]
 - pan:   left vs right channel of 01_stems/<stem_variant>/guitar.wav -> 02_midi/<midi_variant>_noteassign/
@@ -6,7 +7,7 @@ Runs in envs/tools.  Usage: assign_guitars.py <work_dir> <stem_variant> <midi_va
          -> 02_midi/<midi_variant>_modelassign/  (Slakh balanced_acc 0.76 vs 0.50 for pan)
 The full guitar is transcribed once (02_midi/<midi_variant>/guitar.json); only the assignment uses the two
 signals, so bleed between them cannot add notes. Each note goes to the signal in which it is louder; putting near-even
-notes on both tracks scored the same on Slakh for every width of "near-even". Other stems are hard-linked.
+notes on both tracks scored the same on Slakh for every width of "near-even". The remaining stems are hard-linked.
 """
 import json
 import os
@@ -67,18 +68,38 @@ def assign(notes: list[dict], pans: list[float]) -> tuple[list[dict], list[dict]
 
 
 def link_other_stems(src: Path, dst: Path) -> None:
-    """Hard-link every note json except guitar into the new variant folder."""
+    """Hard-link every note json except guitar and other into the new variant folder."""
     dst.mkdir(parents=True, exist_ok=True)
     for f in src.glob("*.json"):
-        if not f.stem.startswith("guitar") and not (dst / f.name).exists():
+        if not f.stem.startswith(("guitar", "other")) and not (dst / f.name).exists():
             os.link(f, dst / f.name)
 
 
+def by_instrument(notes: list[dict]) -> dict[str, list[dict]]:
+    """{instrument: its notes}, in order of first appearance."""
+    out: dict[str, list[dict]] = {}
+    for n in notes:
+        out.setdefault(n["instrument"], []).append(n)
+    return out
+
+
+def split_other(src: Path, dst: Path) -> None:
+    """Write other.json as one other_<instrument>.json per instrument, replacing those of an earlier run."""
+    for old in [*dst.glob("other*.json"), *dst.glob("other*.mid")]:
+        old.unlink()
+    path = src / "other.json"
+    data = json.loads(path.read_text()) if path.exists() else {"notes": []}
+    for name, notes in by_instrument(data["notes"]).items():
+        (dst / f"other_{name}.json").write_text(json.dumps({**data, "notes": notes}))
+        print(f"other: {name} {len(notes)}")
+
+
 def main(work: Path, variant: str, midi_variant: str, mode: str) -> None:
-    """Assign each guitar note to guitar_1 / guitar_2 and write the new midi variant."""
+    """Assign each guitar note to guitar_1 / guitar_2, split other, and write the new midi variant."""
     src = work / "02_midi" / midi_variant
     dst = work / "02_midi" / f"{midi_variant}_{OUT_SUFFIX[mode]}"
     link_other_stems(src, dst)
+    split_other(src, dst)
     data = json.loads((src / "guitar.json").read_text())
     pl, pr, sr = (stereo_power(work / "01_stems" / variant / "guitar.wav") if mode == "pan"
                   else model_power(work / "01_stems" / f"{variant}_gmodel"))

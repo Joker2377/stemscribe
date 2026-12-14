@@ -6,7 +6,7 @@ from pathlib import Path
 import mido
 import numpy as np
 
-from merge import TPQ, build_knots, end_before_repeat, main, meter_changes, write_midi
+from merge import DRUM_CHANNEL, TPQ, build_knots, end_before_repeat, group_tracks, main, meter_changes, write_midi
 
 
 def synth_beats() -> tuple[list[float], list[float]]:
@@ -93,3 +93,11 @@ def test_repeated_pitch_ends_the_earlier_note() -> None:
     out = end_before_repeat(notes)
     assert [(n["pitch"], n["start"], n["end"]) for n in out] == [(60, 0.0, 0.8), (64, 0.5, 2.0), (60, 0.8, 1.7)], out
     assert notes[0]["end"] == 1.0
+
+
+def test_many_tracks_keep_the_program_of_their_notes() -> None:
+    """A note's own program beats its instrument's name, and more tracks than MIDI channels do not stop the song."""
+    notes = [{"pitch": 60, "start": 0.0, "end": 1.0, "instrument": "flute", "program": 73}]
+    tracks = group_tracks({f"other_{i}": notes for i in range(17)})
+    assert len(tracks) == 17 and {program for *_, program in tracks} == {73}
+    assert DRUM_CHANNEL not in {channel for _, _, channel, _ in tracks}

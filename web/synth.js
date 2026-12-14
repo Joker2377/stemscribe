@@ -1,13 +1,13 @@
 // Small Web Audio synth: one voice recipe per instrument family, GM drum map for drums.
 // ponytail: oscillator voices, not samples — swap in a soundfont player if the timbre matters.
 
-// Instrument label (MuScriptor name) -> voice recipe.
+// Instrument label (MuScriptor's or Dettato's name) -> voice recipe.
 export function family(instrument) {
   if (instrument === "drums") return "drums";
   if (/bass|contrabass|tuba/.test(instrument)) return "bass";
-  if (/guitar|harp/.test(instrument)) return "pluck";
-  if (/piano|percussion|organ/.test(instrument)) return "keys";
-  if (/voice|sax|flute|oboe|clarinet|trumpet|trombone|horn|lead/.test(instrument)) return "lead";
+  if (/guitar|harp|sitar|banjo|shamisen|koto|dulcimer/.test(instrument)) return "pluck";
+  if (/piano|percussion|organ|clavinet|celesta|glockenspiel|music_box|vibraphone|marimba|xylophone|bells|kalimba/.test(instrument)) return "keys";
+  if (/voice|sax|flute|piccolo|recorder|whistle|harmonica|oboe|clarinet|trumpet|trombone|horn|lead/.test(instrument)) return "lead";
   return "pad";
 }
 

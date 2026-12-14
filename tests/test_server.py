@@ -25,10 +25,11 @@ def test_track_stems_maps_guitars_to_shared_stem():
         work = Path(d)
         stems = work / "01_stems" / f"{server.SEP}_dry"
         stems.mkdir(parents=True)
-        for name in ("guitar", "bass"):
+        for name in ("guitar", "bass", "other"):
             (stems / f"{name}.wav").touch()
-        got = server.track_stems(work, ["guitar_1", "guitar_2", "bass", "piano"])
-    assert got == {t: f"01_stems/{server.SEP}_dry/{s}.wav" for t, s in [("guitar_1", "guitar"), ("guitar_2", "guitar"), ("bass", "bass")]}
+        got = server.track_stems(work, ["guitar_1", "guitar_2", "bass", "piano", "other_flute"])
+    shared = {"guitar_1": "guitar", "guitar_2": "guitar", "bass": "bass", "other_flute": "other"}
+    assert got == {t: f"01_stems/{server.SEP}_dry/{s}.wav" for t, s in shared.items()}
 
 
 def make_song(work_root: Path, sid: str, src: Path) -> Path:

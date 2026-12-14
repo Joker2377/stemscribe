@@ -10,6 +10,7 @@ which is exactly what a player integrates back when it reads those tempo events.
 import json
 import sys
 from collections import Counter
+from itertools import cycle
 from pathlib import Path
 
 import mido
@@ -139,8 +140,9 @@ def main_instrument(notes: list[dict]) -> str:
 
 
 def group_tracks(stem_notes: dict[str, list[dict]]) -> list[tuple[str, list[dict], int, int]]:
-    """One (name, notes, channel, program) per stem; program comes from its main instrument."""
-    melodic = iter(c for c in range(16) if c != DRUM_CHANNEL)
+    """One (name, notes, channel, program) per stem; the program is the one the notes carry, else their main instrument's."""
+    # ponytail: the 16th melodic track shares a channel, and so a sound, with the first; write a second MIDI port if songs get there
+    melodic = cycle(c for c in range(16) if c != DRUM_CHANNEL)
     out = []
     for stem, notes in stem_notes.items():
         if not notes:
@@ -149,7 +151,7 @@ def group_tracks(stem_notes: dict[str, list[dict]]) -> list[tuple[str, list[dict
         if inst == "drums":
             out.append((stem, notes, DRUM_CHANNEL, 0))
         else:
-            out.append((stem, notes, next(melodic), GM_PROGRAM.get(inst, 0)))
+            out.append((stem, notes, next(melodic), notes[0].get("program", GM_PROGRAM.get(inst, 0))))
     return out
 
 

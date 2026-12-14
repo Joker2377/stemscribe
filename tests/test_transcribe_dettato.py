@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from run import DETTATO_STEMS, final_variant, stages
 
 from beats import to_json
-from transcribe_dettato import copy_other_stems, drum_hits, stem_notes, with_ends, with_lost_notes
+from transcribe_dettato import copy_other_stems, drum_hits, other_notes, stem_notes, with_ends, with_lost_notes
 
 
 def make_track(program, *starts, is_drum=False):
@@ -24,6 +24,16 @@ def test_stem_decides_the_instrument():
 def test_fallback_without_own_label():
     assert stem_notes([make_track(40, 1.0)], "piano")[0]["instrument"] == "acoustic_piano"
     assert stem_notes([], "guitar") == []
+
+
+def test_other_keeps_each_instrument():
+    """Unlike the named stems, other holds many instruments; every note keeps its own, and drum hits go."""
+    notes = other_notes([make_track(73, 2.0), make_track(48, 1.0), make_track(0, 0.5, is_drum=True)], {73: "flute", 48: "string_ensemble"})
+    assert [(n["start"], n["instrument"], n["program"]) for n in notes] == [(1.0, "string_ensemble", 48), (2.0, "flute", 73)]
+
+
+def test_vocals_are_always_voice():
+    assert stem_notes([make_track(73, 1.0)], "lead_vocals")[0]["instrument"] == "voice"
 
 
 def test_copy_leaves_out_dettato_stems(tmp_path):

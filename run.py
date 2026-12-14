@@ -16,7 +16,8 @@ ROOT = Path(__file__).parent
 WORK = ROOT / "work"
 PIPELINE = "pipeline"  # stage scripts, relative to ROOT
 
-DETTATO_STEMS = "guitar,piano"  # transcribed by Dettato alone; MuScriptor does the rest. Drums and bass use both, see transcribe_dettato.py
+# transcribed by Dettato alone; MuScriptor does the rest: bass and drums, which use both (transcribe_dettato.py)
+DETTATO_STEMS = "guitar,piano,lead_vocals,backing_vocals,other"
 
 # separator name -> (venv, script, extra args); the name is also the stem/midi subfolder
 SEPARATORS = {
@@ -27,7 +28,7 @@ SEPARATORS = {
 
 def final_variant(sep: str) -> str:
     """Folder name of the finished MIDI: separated -> dereverbed -> transcribed by two models (MuScriptor + Dettato)
-    -> notes refined -> guitars split by the model."""
+    -> notes refined -> guitars split by the model, other by instrument."""
     return f"{sep}_dry_duo_refined_modelassign"
 
 
